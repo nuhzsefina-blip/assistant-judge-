@@ -1,11 +1,13 @@
 package com.example.util
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.text.LineBreaker
 import android.net.Uri
 import android.os.Build
 import android.text.Layout
@@ -87,6 +89,7 @@ object PdfExporter {
         qualityReward: String
     ): File? {
         val pdfDocument = PdfDocument()
+        var activePage: PdfDocument.Page? = null
 
         return try {
             val ethiopicBaseTypeface = try {
@@ -161,6 +164,7 @@ object PdfExporter {
             var currentPageNumber = 1
             var pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, currentPageNumber).create()
             var page = pdfDocument.startPage(pageInfo)
+            activePage = page
             var canvas = page.canvas
 
             fun drawWrappedText(text: String, paint: TextPaint, x: Float, y: Float): Float {
@@ -248,10 +252,12 @@ object PdfExporter {
                     .setLineSpacing(2f, 1.2f)
                     .setIncludePad(false)
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    styledLine.alignment == CourtTextAlignment.JUSTIFY
-                ) {
-                    layoutBuilder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
+                if (styledLine.alignment == CourtTextAlignment.JUSTIFY) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        layoutBuilder.setJustificationMode(LineBreaker.JUSTIFICATION_MODE_INTER_WORD)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        applyLegacyInterWordJustification(layoutBuilder)
+                    }
                 }
 
                 val staticLayout = layoutBuilder.build()
@@ -261,10 +267,12 @@ object PdfExporter {
                 if (currentY + extraPreSpace + layoutHeight > maxY) {
                     drawFooter(currentPageNumber)
                     pdfDocument.finishPage(page)
+                    activePage = null
 
                     currentPageNumber++
                     pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, currentPageNumber).create()
                     page = pdfDocument.startPage(pageInfo)
+                    activePage = page
                     canvas = page.canvas
 
                     currentY = drawHeader(isFirstPage = false)
@@ -281,10 +289,12 @@ object PdfExporter {
             if (currentY + 50f > maxY) {
                 drawFooter(currentPageNumber)
                 pdfDocument.finishPage(page)
+                activePage = null
 
                 currentPageNumber++
                 pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, currentPageNumber).create()
                 page = pdfDocument.startPage(pageInfo)
+                activePage = page
                 canvas = page.canvas
                 currentY = drawHeader(isFirstPage = false)
             }
@@ -296,6 +306,7 @@ object PdfExporter {
 
             drawFooter(currentPageNumber)
             pdfDocument.finishPage(page)
+            activePage = null
 
             val outputDir = File(context.cacheDir, "official_pdfs").apply { mkdirs() }
             val cleanCase = caseNumber.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(25)
@@ -311,7 +322,8 @@ object PdfExporter {
             e.printStackTrace()
             null
         } finally {
-            pdfDocument.close()
+            activePage?.let { openPage -> runCatching { pdfDocument.finishPage(openPage) } }
+            runCatching { pdfDocument.close() }
         }
     }
 
@@ -365,6 +377,14 @@ object PdfExporter {
             context.startActivity(Intent.createChooser(intent, "PDF ሰነዱን አጋራ (Share)"))
         } catch (e: Exception) {
             Toast.makeText(context, "ሰነዱን ማጋራት አልተቻለም: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @SuppressLint("WrongConstant")
+    private fun applyLegacyInterWordJustification(builder: StaticLayout.Builder) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
+            builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
         }
     }
 }
