@@ -1,0 +1,52 @@
+{
+  "entities": {
+    "users": {
+      "path": "users/{userId}",
+      "fields": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string" },
+        "court": { "type": "string" },
+        "createdAt": { "type": "timestamp" }
+      },
+      "rules": {
+        "read": "request.auth != null && request.auth.uid == userId",
+        "write": "request.auth != null && request.auth.uid == userId"
+      }
+    },
+    "cases": {
+      "path": "users/{userId}/cases/{caseId}",
+      "fields": {
+        "userId": { "type": "string" },
+        "caseNumber": { "type": "string" },
+        "title": { "type": "string" },
+        "judgmentType": { "type": "string" },
+        "documentText": { "type": "string" },
+        "qualityReward": { "type": "string" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "rules": {
+        "read": "request.auth != null && request.auth.uid == userId",
+        "write": "request.auth != null && request.auth.uid == userId"
+      }
+    },
+    "chat_messages": {
+      "path": "users/{userId}/chat_messages/{messageId}",
+      "fields": {
+        "userId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "sender": { "type": "string" },
+        "text": { "type": "string" },
+        "modelUsed": { "type": "string" },
+        "hasSearchGrounding": { "type": "boolean" },
+        "timestamp": { "type": "timestamp" }
+      },
+      "rules": {
+        "read": "request.auth != null && request.auth.uid == userId",
+        "write": "request.auth != null && request.auth.uid == userId"
+      }
+    }
+  }
+}

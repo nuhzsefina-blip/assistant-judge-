@@ -1,0 +1,6 @@
+{
+  "name": "ረዳት ዳኛ",
+  "description": "ረዳት ዳኛ - የፍርድ ቤት ውሳኔ አፃፃፍ፣ የህግ ማጣቀሻ፣ የድምፅ ውይይትና የጭብጥ መለያ አሲስታንት",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

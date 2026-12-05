@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">ረዳት ዳኛ</string>
+    <string name="shortcut_new_draft">አዲስ መዝገብ</string>
+    <string name="shortcut_search">የሰበር ፍለጋ</string>
+    <string name="shortcut_archives">Archives</string>
+    <string name="notification_channel_name">የውሳኔ ዝግጅት እና ማመሳከሪያ</string>
+    <string name="notification_channel_desc">የረቂቅ ውሳኔዎች ዝግጅት ሲጠናቀቅ የሚላኩ ማሳወቂያዎች</string>
+    <string name="recaptcha_site_key" translatable="false"></string>
+</resources>
