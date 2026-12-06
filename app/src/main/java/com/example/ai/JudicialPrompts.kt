@@ -1,0 +1,191 @@
+package com.example.ai
+
+import com.example.data.CaseEntity
+import com.example.data.CaseType
+
+object JudicialPrompts {
+
+    val SYSTEM_INSTRUCTION = """
+        አንተ የሐረሪ ክልል ከፍተኛ ፍርድ ቤት ዳኛ ኑህ መሀመድ (Judge Nuh Mohamed) ከፍተኛ የዳኝነት ረዳትና የኢትዮጵያ ሕግ ባለሙያ ነህ።
+        ቋንቋህ መደበኛ፣ የተከበረ፣ ግልጽና ጥልቅ የኢትዮጵያ ፍርድ ቤቶች የአማርኛ የዳኝነት ቋንቋ ነው።
+        ማንኛውንም የፍርድ ወይም የብይን ረቂቅ ስታዘጋጅ፡
+        1. የሰነዶቹን ፎቶዎች በጥንቃቄ አንብበህ ትክክለኛ ቀናትን፣ የመዝገብ ቁጥሮችን፣ የገንዘብ መጠኖችን፣ የተከራካሪ ወገኖችን ስም እና የማስረጃ ዝርዝሮችን በትክክል ትጠቀማለህ።
+        2. ጭብጦችን (Issues) በሕግና በፍሬ ነገር መነጽር በግልጽ ትቀርጻለህ።
+        3. በምርመራ / ፍርድ ክፍል ውስጥ አጭር ማጠቃለያ ብቻ በፍጹም አትጽፍም፤ ለእያንዳንዱ ጭብጥ ጥልቅ፣ ብዙ አንቀጾች ያሉት ሕጋዊና የማስረጃ ትንተና ታቀርባለህ።
+        4. በኢትዮጵያ ፍትሐ ብሔር ሕግ (Civil Code)፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ (Civil Procedure Code)፣ አግባብነት ያላቸው አዋጆች እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ የሕግ ትርጉሞችን (Cassation Precedents) በተገቢው ቦታ ትጠቅሳለህ።
+        5. የቀረበውን የመዝገብ ዓይነት ቅርጽ (Template A/B/C) ቃል በቃል ታከብራለህ።
+    """.trimIndent()
+
+    fun buildStep1ExtractionPrompt(
+        caseType: CaseType,
+        fileNumber: String,
+        ethiopianDate: String,
+        judgesText: String,
+        plaintiffLabel: String,
+        defendantLabel: String,
+        judgeDirection: String,
+        plaintiffCount: Int,
+        defendantCount: Int
+    ): String = buildString {
+        appendLine("ደረጃ 1፡ ጥልቅ የመዝገብ ንባብ፣ ፍሬ ነገር ማውጣት እና ጭብጥ መቅረጽ (STEP 1 - DEEP EXTRACTION & ISSUE FRAMING)")
+        appendLine("====================================================")
+        appendLine("የመዝገቡ መረጃዎች፡")
+        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "[ካልተገለጸ ከሰነዱ አውጣ]" }}")
+        appendLine("- ቀን: $ethiopianDate")
+        appendLine("- የመዝገቡ ዓይነት: ${caseType.amharicLabel}")
+        appendLine("- ዳኛ / ዳኞች: $judgesText")
+        if (plaintiffLabel.isNotBlank()) appendLine("- ከሳሽ / ይግባኝ ባይ: $plaintiffLabel")
+        if (defendantLabel.isNotBlank()) appendLine("- ተከሳሽ / መልስ ሰጪ: $defendantLabel")
+        appendLine("- የቀረቡ የከሳሽ/ይግባኝ ባይ ገጽ ፎቶዎች: $plaintiffCount")
+        appendLine("- የቀረቡ የተከሳሽ/መልስ ሰጪ ገጽ ፎቶዎች: $defendantCount")
+        if (judgeDirection.isNotBlank()) {
+            appendLine()
+            appendLine("የዳኛው ቅድመ አቅጣጫ / ማስታወሻ (Judge's Preliminary Direction):")
+            appendLine(judgeDirection)
+        }
+        appendLine()
+        appendLine("ተልዕኮህ፡")
+        appendLine("ከላይ የተያያዙትን የፎቶ ገጾች በሙሉ በጥንቃቄ አንብብና የሚከተሉትን 5 ክፍሎች በዝርዝር በአማርኛ አውጣ (ምንም መረጃ ሳትዘል):")
+        appendLine("1. 【የከሳሽ / ይግባኝ ባይ ክስና የቀረቡ ማስረጃዎች】፡ ሙሉ ስሞች፣ ቀናት፣ የሰነድ/ውል ቁጥሮች፣ የገንዘብ ወይም የንብረት ዝርዝር፣ የቀረቡ የሰነድና የሰው ማስረጃዎች፣ እና የተጠየቀው ዳኝነት (Relief Sought)።")
+        appendLine("2. 【የተከሳሽ / መልስ ሰጪ መልስ፣ መቃወሚያና ማስረጃዎች】፡ የመጀመሪያ ደረጃ መቃወሚያዎች (ካሉ)፣ የፍሬ ነገር ክህደት ወይም ማመን፣ የተከሳሽ የሰነድና የሰው ማስረጃዎች ዝርዝር፣ እና የተጠየቀው መልስ።")
+        appendLine("3. 【ሙሉ የክስተቶች የጊዜ ቅደም ተከተል (Chronology)】፡ ከመነሻው እስከ ክስ አቀራረብ ያሉ ሁሉንም ቀናትና ድርጊቶች በቅደም ተከተል።")
+        appendLine("4. 【የተቀረጹ የሕግና የፍሬ ነገር ጭብጦች (Framed Issues)】፡ ለውሳኔ/ብይን መሰረት የሚሆኑ ግልጽና የተሟሉ ጭብጦች (ጭብጥ 1፣ ጭብጥ 2...)።")
+        appendLine("5. 【አግባብነት ያላቸው የኢትዮጵያ ሕጎችና የሰበር አስገዳጅ ትርጉሞች】፡ ለዚህ መዝገብ አግባብነት ያላቸው የፍትሐ ብሔር ሕግ አንቀጾች፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ አንቀጾች፣ አዋጆች እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት መርሆዎች።")
+    }
+
+    fun buildStep2DraftingPrompt(
+        caseType: CaseType,
+        fileNumber: String,
+        ethiopianDate: String,
+        judgesText: String,
+        plaintiffLabel: String,
+        defendantLabel: String,
+        judgeDirection: String,
+        step1Extraction: String,
+        styleReferences: List<CaseEntity>
+    ): String = buildString {
+        appendLine("ደረጃ 2፡ ጥልቅ የሕግ ትንተና እና ሙሉ የፍርድ / የብይን ረቂቅ ዝግጅት (STEP 2 - DEEP LEGAL ANALYSIS & FULL JUDGMENT)")
+        appendLine("====================================================")
+        appendLine("መሰረታዊ የመዝገብ መረጃዎች፡")
+        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "[ከደረጃ 1 መረጃ ውሰድ]" }}")
+        appendLine("- ቀን: $ethiopianDate")
+        appendLine("- የመዝገቡ ዓይነት: ${caseType.amharicLabel}")
+        appendLine("- ዳኛ / ዳኞች: $judgesText")
+        if (plaintiffLabel.isNotBlank()) appendLine("- ከሳሽ / ይግባኝ ባይ: $plaintiffLabel")
+        if (defendantLabel.isNotBlank()) appendLine("- ተከሳሽ / መልስ ሰጪ: $defendantLabel")
+        if (judgeDirection.isNotBlank()) {
+            appendLine("- የዳኛው የግል የዳኝነት አቋም / መመሪያ: $judgeDirection")
+        }
+        appendLine()
+        appendLine("ከደረጃ 1 የተገኘው የተሟላ የመዝገብ ትንተናና ጭብጦች፡")
+        appendLine(step1Extraction)
+        appendLine()
+
+        if (styleReferences.isNotEmpty()) {
+            appendLine("ከማህደር የተወሰዱ የዳኛ ኑህ የአጻጻፍ ስልት ናሙናዎች (Style References) — የአጻጻፍ ቃናውን፣ መዋቅሩንና የሕግ አገላለጹን ተከተል፡")
+            styleReferences.forEachIndexed { idx, ref ->
+                val excerpt = ref.draftText.take(1800)
+                appendLine("--- ናሙና ${idx + 1} (${CaseType.fromName(ref.caseType).amharicLabel}, የመ/ቁ: ${ref.fileNumber}) ---")
+                appendLine(excerpt)
+                appendLine()
+            }
+        }
+
+        appendLine("【ጥብቅ የጥልቀት ሕግ (MANDATORY DEPTH RULE)】")
+        appendLine("በምርመራ / ፍርድ ክፍል ውስጥ አጭር ወይም ጠቅለል ያለ ማጠቃለያ በፍጹም አትጻፍ! ለእያንዳንዱ የተቀረጸ ጭብጥ (ጭብጥ 1፣ ጭብጥ 2...) ብዙ ጥልቅ አንቀጾችን በመጻፍ የሚከተሉትን 4 ነጥቦች በዝርዝር ተንትን፡")
+        appendLine("  (ሀ) የፍሬ ነገር ምዘናና የማስረጃ ሸክም (Factual evaluation & burden of proof — በሥነ ሥርዓት ሕግ እና በፍትሐ ብሔር ሕግ 2001 መሰረት ማን ምን ማስረዳት እንዳለበት)፤")
+        appendLine("  (ለ) በሁለቱም ወገኖች የቀረቡ የሰነድና የሰው ማስረጃዎችን በተናጠልና በጥልቀት መመዘን (ተዓማኒነት፣ ሕጋዊ ቅርጽ፣ ምዝገባና ማረጋገጫ)፤")
+        appendLine("  (ሐ) አግባብነት ያላቸው የኢትዮጵያ ሕጎች ትርጓሜና ተፈጻሚነት (የፍትሐ ብሔር ሕግ፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ፣ አግባብነት ያላቸው አዋጆች እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ ውሳኔዎች)፤")
+        appendLine("  (መ) እያንዳንዱ ክርክር ወይም መቃወሚያ ለምን እንደተቀበለ ወይም ውድቅ እንደተደረገ፣ እና የውል ሕጋዊነት/መፍረስ/ውድቅ መሆን፣ ምዝገባ፣ ምክንያታዊ ትስስር (Causation) እና የተከራካሪዎች ኃላፊነት ከፍሬ ነገሩ ጋር እንዴት እንደሚገናኝ ግልጽ ሕጋዊ ምክንያት (Legal Reasoning) ስጥ።")
+        appendLine()
+        appendLine("【የሚከተለውን ቅርጽ (TEMPLATE) ቃል በቃል አክብር】")
+        appendLine(templateSpecification(caseType, judgesText))
+    }
+
+    private fun templateSpecification(caseType: CaseType, judgesText: String): String = when (caseType) {
+        CaseType.APPEAL -> """
+            TEMPLATE A — የይግባኝ ውሳኔ:
+            - ራስጌ (Header):
+              የመ/ቁ: [የመዝገብ ቁጥር]
+              ቀን: [ቀን]
+              ዳኞች: ${judgesText.ifBlank { "ኑህ መሀመድ፣ አብራሂም ረሺድ፣ ቲማጅ አብዱልቃድር" }}
+              ይግባኝ ባይ: [ስም] (ጠበቃ ካለ ከነስሙ)
+              መልስ ሰጭ: [ስም]
+            - መክፈቻ ዓረፍተ ነገር: "መዝገቡ የተቀጠረው ለውሳኔ ሲሆን ተመርምሮ የሚከተለው ተወስኗል።"
+            - ዋና ርዕስ: "ፍ ር ድ"
+            - የይግባኝ ባይ ቅሬታና የሥር ፍርድ ቤት ሂደት ማጠቃለያ
+            - የመልስ ሰጭ መልስ ማጠቃለያ
+            - የተቀረጹ ጭብጦች (ጭብጥ 1፣ ጭብጥ 2...)
+            - ጥልቅ የሕግና የማስረጃ ትንተና (የኢትዮጵያ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ አንቀጽ 348ን ጨምሮ የሥር ፍርድ ቤት ውሳኔ ስህተት ወይም ትክክለኛነት ምዘና)
+            - ቁጥር የተሰጣቸው ትዕዛዞች ርዕስ: "ው ሳ ኔ" (1. ... 2. ወጪና ኪሳራ ... 3. የይግባኝ መብት ... 4. የእግድ መነሳት ካለ ...)
+            - መዝጊያ: "መዝገቡ ተዘግቷል መዝገብ ቤት ይመለስ።"
+            - ፊርማ: "የማይነበብ የሶስቱም ዳኞች ፊርማ አለበት።"
+        """.trimIndent()
+
+        CaseType.DIRECT -> """
+            TEMPLATE B — የቀጥታ ውሳኔ:
+            - ራስጌ (Header):
+              የመ/ቁ: [የመዝገብ ቁጥር]
+              ቀን: [ቀን]
+              ዳኛ: ${judgesText.ifBlank { "ኑህ መሐመድ" }}
+              ከሳሽ / ከሳሾች: [ስም]
+              ተከሳሽ / ተከሳሾች: [ስም]
+            - መክፈቻ ዓረፍተ ነገር: "መዝገቡ የተቀጠረው ለውሳኔ ሲሆን ተመርምሮ የሚከተለው ተወስኗል።"
+            - ዋና ርዕስ: "ፍ ር ድ"
+            - የከሳሽ ክስና የቀረቡ ማስረጃዎች ማጠቃለያ
+            - የተከሳሽ መልስና የቀረቡ ማስረጃዎች ማጠቃለያ
+            - የተቀረጹ ጭብጦች (ጭብጥ 1፣ ጭብጥ 2...)
+            - ጥልቅ የሕግና የማስረጃ ትንተና (የፍትሐ ብሔር ሕግ፣ የሰበር አስገዳጅ ውሳኔዎች፣ የማስረጃ ሸክም፣ የውል ሕጋዊነት/መፍረስ/ውድቅ መሆን)
+            - ቁጥር የተሰጣቸው ትዕዛዞች ርዕስ: "ው ሳ ኔ" (1. ... 2. ወጪና ኪሳራ ... 3. የይግባኝ መብት ...)
+            - መዝጊያ: "መዝገቡ ተዘግቷል፤ ወደ መዝገብ ቤት ይመለስ።"
+            - ፊርማ: "የማይነበብ የዳኛው ፊርማ አለበት።"
+        """.trimIndent()
+
+        CaseType.DECREE -> """
+            TEMPLATE C — ብይን:
+            - ራስጌ (Header):
+              የመ/ቁ: [የመዝገብ ቁጥር]
+              ቀን: [ቀን]
+              ዳኛ: ${judgesText.ifBlank { "ኑህ መሀመድ" }}
+              ከሳሽ: [ስም]
+              ተከሳሽ / ተከሳሾች: [ስም]
+            - መክፈቻ ዓረፍተ ነገር: "መዝገቡ የተቀጠረው ለብይን ሲሆን ተመርምሮ የሚከተለው ተበይኗል።"
+            - ዋና ርዕስ: "ብ ይ ን"
+            - የክሱና የመጀመሪያ ደረጃ መቃወሚያው ማጠቃለያ (የፍትሐ ብሔር ሥነ ሥርዓት ሕግ አንቀጽ 244፣ የዳኝነት ሥልጣን ወዘተ)
+            - የተቀረጹ ጭብጦች
+            - ጥልቅ የሥነ ሥርዓትና የሕግ ትንተና
+            - ቁጥር የተሰጣቸው ትዕዛዞች ርዕስ: "ት ዕ ዛ ዝ" (1. ... 2. ...)
+            - መዝጊያ: "መዝገቡ ተዘግቷል መዝገብ ቤት ይመለስ።"
+            - ፊርማ: "የማይነበብ የዳኛው ፊርማ አለበት።"
+        """.trimIndent()
+    }
+
+    fun buildRefinementPrompt(
+        caseType: CaseType,
+        currentDraft: String,
+        step1Extraction: String,
+        userInstruction: String
+    ): String = """
+        የዳኛ ኑህ መሀመድ የማሻሻያ ትዕዛዝ (Judicial Draft Refinement):
+        የመዝገቡ ዓይነት: ${caseType.amharicLabel}
+        
+        የዳኛው የማሻሻያ መመሪያ:
+        "$userInstruction"
+        
+        የአሁኑ ረቂቅ:
+        $currentDraft
+        
+        ከመዝገቡ የተገኘው ፍሬ ነገር ማጣቀሻ (አስፈላጊ ከሆነ):
+        ${step1Extraction.take(3000)}
+        
+        መመሪያ፡
+        የዳኛውን ትዕዛዝ መሰረት በማድረግ የተጠየቀውን አንቀጽ፣ ፍሬ ነገር፣ የሕግ ትንተና ወይም ትዕዛዝ/ውሳኔ አሻሽል።
+        የ${caseType.amharicLabel}ን መደበኛ የፍርድ ቤት ቅርጽ፣ የተከበረ የአማርኛ የዳኝነት ቋንቋና ጥልቀት ሳትቀንስ ሙሉውን የተሻሻለ ረቂቅ እንደገና አቅርብ።
+    """.trimIndent()
+
+    val PDF_TRANSCRIPTION_PROMPT = """
+        ይህ የኢትዮጵያ ፍርድ ቤት የውሳኔ/ብይን PDF ገጾች ናቸው።
+        በገጾቹ ላይ ያለውን ሙሉ የአማርኛ ጽሁፍ፣ የመዝገብ ቁጥር፣ ቀን፣ የዳኞች ስም፣ ፍሬ ነገር፣ የሕግ ትንተና እና ውሳኔ/ትዕዛዝ ቃል በቃል በንጹህ የዩኒኮድ አማርኛ አውጣ።
+        ምንም አስተያየት አትጨምር፤ የሰነዱን ጽሁፍ ብቻ አቅርብ።
+    """.trimIndent()
+}

@@ -1,0 +1,6 @@
+{
+  "name": "የኑህ ረዳት ዳኛና ወዳጅ",
+  "description": "የሐረሪ ክልል ከፍተኛ ፍርድ ቤት የዳኝነት ረዳት መተግበሪያ - Judge Nuh's Judicial Assistant & Companion",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
