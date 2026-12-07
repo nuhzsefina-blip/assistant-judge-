@@ -127,7 +127,10 @@ fun CompanionChatScreen(
     liveOutputTranscript: String,
     activeCase: WorkspaceUiState,
     archiveCount: Int,
+    useCustomApiKey: Boolean = false,
     onSendMessage: (String) -> Unit,
+    onRetryLastMessage: () -> Unit,
+    onSwitchToFirebaseAi: () -> Unit,
     onToggleAttachCase: () -> Unit,
     onToggleGoogleSearch: () -> Unit,
     onAttachDocs: (List<Uri>) -> Unit,
@@ -1065,26 +1068,42 @@ fun CompanionChatScreen(
                         border = BorderStroke(1.dp, CoralDanger),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = errorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CoralDanger,
-                                modifier = Modifier.weight(1f)
-                            )
-                            val lastUserQuery = messages.lastOrNull { it.role == "user" }?.content
-                                ?.removePrefix("🎤 ")
-                                ?.trim()
-                            if (!lastUserQuery.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CoralDanger,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (messages.any { it.role == "user" }) {
+                                    OutlinedButton(
+                                        onClick = onRetryLastMessage,
+                                        border = BorderStroke(1.dp, CoralDanger),
+                                        modifier = Modifier.testTag("companion_retry_button")
+                                    ) {
+                                        Text("ድገም", color = CoralDanger)
+                                    }
+                                }
+                            }
+                            if (useCustomApiKey) {
                                 OutlinedButton(
-                                    onClick = { onSendMessage(lastUserQuery) },
-                                    border = BorderStroke(1.dp, CoralDanger)
+                                    onClick = onSwitchToFirebaseAi,
+                                    border = BorderStroke(1.dp, EmeraldTeal),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("ድገም", color = CoralDanger)
+                                    Text(
+                                        text = "ወደ ነባሪ Firebase AI መልስና ድገም",
+                                        color = EmeraldTeal,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                 }
                             }
                         }

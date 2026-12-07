@@ -286,6 +286,7 @@ fun JudicialAssistantApp(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         viewModel.onDriveConsentResult(
+            activity = context as? Activity,
             resultOk = result.resultCode == Activity.RESULT_OK,
             data = result.data
         )
@@ -460,7 +461,10 @@ fun JudicialAssistantApp(
                                 liveOutputTranscript = liveOutputTranscript,
                                 activeCase = workspace,
                                 archiveCount = archivedCases.size,
+                                useCustomApiKey = settings.useCustomApiKey,
                                 onSendMessage = { text -> viewModel.sendCompanionMessage(text) },
+                                onRetryLastMessage = { viewModel.retryLastCompanionMessage() },
+                                onSwitchToFirebaseAi = viewModel::switchToFirebaseAiAndRetryCompanion,
                                 onToggleAttachCase = viewModel::toggleAttachCaseToCompanion,
                                 onToggleGoogleSearch = viewModel::toggleGoogleSearchGrounding,
                                 onAttachDocs = viewModel::attachCompanionDocuments,

@@ -573,15 +573,40 @@ fun ExpandableApiKeyCard(
 
                     IconButton(
                         onClick = {
-                            apiKeyInput = ""
-                            onResetToFirebase()
                             onDismiss()
                         }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "ወደ ነባሪ መልስ ወይም ዝጋ",
-                            tint = CoralDanger
+                            contentDescription = "ዝጋ",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (settings.useCustomApiKey || apiKeyInput.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            apiKeyInput = ""
+                            onResetToFirebase()
+                        },
+                        border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reset_to_firebase_ai_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = EmeraldTeal,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "ወደ ነባሪ Firebase AI መልስ (ያለ API Key)",
+                            color = EmeraldTeal,
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
                 }

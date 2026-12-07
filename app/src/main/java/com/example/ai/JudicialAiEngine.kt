@@ -52,10 +52,10 @@ import java.util.concurrent.TimeUnit
 private const val TAG = "JudicialAiEngine"
 private const val PRIMARY_TIMEOUT_MS = 45_000L
 private const val FALLBACK_TIMEOUT_MS = 45_000L
-private const val MAX_RETRIES = 3
+private const val MAX_SAME_MODEL_ATTEMPTS = 2
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val IMMEDIATE_FAILOVER_HTTP_REGEX = Regex("\\b(?:400|403|404)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
     "overloaded",
@@ -84,15 +84,27 @@ class JudicialAiEngine {
             .build()
     }
 
+    private fun normalizeModelId(modelId: String): String =
+        if (modelId == "gemini-4-argon") AiModelOption.CARBON.modelId else modelId
+
+    private fun thinkingLevelFor(modelOption: AiModelOption): ThinkingLevel = when (modelOption) {
+        AiModelOption.CARBON -> ThinkingLevel.MEDIUM
+        AiModelOption.HYDROGEN, AiModelOption.FLASH_38 -> ThinkingLevel.LOW
+        AiModelOption.FLASH_LITE_35 -> ThinkingLevel.MINIMAL
+    }
+
+    private fun restThinkingLevelName(modelId: String): String = when (normalizeModelId(modelId)) {
+        "gemini-4-carbon" -> "MEDIUM"
+        "gemini-3.5-flash-lite" -> "MINIMAL"
+        else -> "LOW"
+    }
+
     private fun createFirebaseModel(
         modelOption: AiModelOption,
         systemInstructionText: String = JudicialPrompts.SYSTEM_INSTRUCTION,
         tools: List<Tool>? = null
     ): GenerativeModel {
-        val level = when (modelOption) {
-            AiModelOption.ARGON -> ThinkingLevel.MEDIUM
-            AiModelOption.HYDROGEN, AiModelOption.FLASH_38 -> ThinkingLevel.LOW
-        }
+        val level = thinkingLevelFor(modelOption)
         return Firebase.ai.generativeModel(
             modelName = modelOption.modelId,
             generationConfig = generationConfig {
@@ -106,33 +118,56 @@ class JudicialAiEngine {
         )
     }
 
-    private fun createFallbackFirebaseModel(
-        systemInstructionText: String = JudicialPrompts.SYSTEM_INSTRUCTION,
-        tools: List<Tool>? = null
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = "gemini-3.5-flash-lite",
-        generationConfig = generationConfig {
-            maxOutputTokens = 16384
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = ThinkingLevel.MINIMAL
-            }
-        },
-        tools = tools,
-        systemInstruction = content { text(systemInstructionText) }
-    )
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
-        }
-        return false
+    private fun isNetworkOfflineError(e: Throwable): Boolean {
+        if (e is java.net.UnknownHostException || e is java.net.ConnectException) return true
+        val lower = e.message.orEmpty().lowercase()
+        return "unknownhost" in lower ||
+            "unable to resolve host" in lower ||
+            "failed to connect" in lower ||
+            "no address associated" in lower ||
+            "network is unreachable" in lower
     }
+
+    private fun isAppCheckFailure(e: Throwable): Boolean {
+        val lower = e.message.orEmpty().lowercase()
+        return "app check" in lower || "appcheck" in lower
+    }
+
+    private fun isInvalidApiKeyError(rawMessage: String): Boolean {
+        val lower = rawMessage.lowercase()
+        return "api key not valid" in lower ||
+            "api_key_invalid" in lower ||
+            "invalid api key" in lower
+    }
+
+    private fun isTransientRetryable(e: Throwable): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        val lower = e.message.orEmpty().lowercase()
+        if (isAppCheckFailure(e)) return false
+        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(lower) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { it in lower }
+    }
+
+    private fun shouldAdvanceToNextModel(e: Throwable): Boolean {
+        if (isAppCheckFailure(e) || isNetworkOfflineError(e)) return false
+        if (e is TimeoutCancellationException || e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) return true
+        val lower = e.message.orEmpty().lowercase()
+        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(lower) ||
+            IMMEDIATE_FAILOVER_HTTP_REGEX.containsMatchIn(lower) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { it in lower } ||
+            "not found" in lower ||
+            "no longer available" in lower ||
+            "billing" in lower ||
+            "ባዶ ምላሽ" in lower
+    }
+
+    private fun candidateModelSequence(primaryOption: AiModelOption): List<AiModelOption> = buildList {
+        add(primaryOption)
+        add(AiModelOption.HYDROGEN)
+        add(AiModelOption.FLASH_38)
+        add(AiModelOption.FLASH_LITE_35)
+    }.distinct()
 
     private suspend fun <T> executeFirebaseWithRetryAndFallback(
         primaryOption: AiModelOption,
@@ -140,34 +175,59 @@ class JudicialAiEngine {
         tools: List<Tool>? = null,
         block: suspend (GenerativeModel) -> T
     ): T {
-        val primaryModel = createFirebaseModel(primaryOption, systemInstructionText, tools)
+        val candidates = candidateModelSequence(primaryOption)
         var lastError: Exception? = null
 
-        for (attempt in 0 until MAX_RETRIES) {
-            currentCoroutineContext().ensureActive()
-            try {
-                return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-            } catch (e: TimeoutCancellationException) {
+        for (candidate in candidates) {
+            val model = createFirebaseModel(candidate, systemInstructionText, tools)
+            for (attempt in 0 until MAX_SAME_MODEL_ATTEMPTS) {
                 currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "Primary model ${primaryOption.modelId} timed out (attempt ${attempt + 1})", e)
-                break
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientAiFailure(e)) throw e
-                lastError = e
-                Log.w(TAG, "Transient failure on ${primaryOption.modelId} (attempt ${attempt + 1})", e)
-                if (attempt < MAX_RETRIES - 1) {
-                    delay(1200L * (1 shl attempt))
+                try {
+                    return withTimeout(PRIMARY_TIMEOUT_MS) { block(model) }
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = e
+                    Log.w(TAG, "Model ${candidate.modelId} timed out", e)
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    if (isNetworkOfflineError(e) || isAppCheckFailure(e)) throw e
+                    val retrySame = isTransientRetryable(e) && attempt < MAX_SAME_MODEL_ATTEMPTS - 1
+                    if (retrySame) {
+                        Log.w(TAG, "Transient failure on ${candidate.modelId}, retrying shortly: ${e.message}")
+                        delay(900L * (attempt + 1))
+                        continue
+                    }
+                    if (shouldAdvanceToNextModel(e)) {
+                        Log.w(TAG, "Advancing past ${candidate.modelId} due to: ${e.message}")
+                        break
+                    }
+                    throw e
                 }
             }
         }
 
-        // Fallback to gemini-3.5-flash-lite (ThinkingLevel.MINIMAL)
-        Log.w(TAG, "Falling back to gemini-3.5-flash-lite after error: ${lastError?.message}")
-        val fallback = createFallbackFirebaseModel(systemInstructionText, tools)
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        // If Google Search tool itself caused quota/billing/tool errors, degrade gracefully without search tool
+        if (!tools.isNullOrEmpty() && lastError?.let { !isAppCheckFailure(it) && !isNetworkOfflineError(it) } == true) {
+            Log.w(TAG, "Retrying without Google Search tool after grounded failure: ${lastError.message}")
+            val plainFallbackOptions = listOf(AiModelOption.HYDROGEN, AiModelOption.FLASH_LITE_35)
+            for (fallbackOption in plainFallbackOptions) {
+                try {
+                    val plainModel = createFirebaseModel(fallbackOption, systemInstructionText, tools = null)
+                    return withTimeout(FALLBACK_TIMEOUT_MS) { block(plainModel) }
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    lastError = e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "Plain fallback ${fallbackOption.modelId} failed: ${e.message}")
+                }
+            }
+        }
+
+        throw lastError ?: IllegalStateException("ከGemini ጋር መገናኘት አልተቻለም።")
     }
 
     suspend fun testConnection(
@@ -275,20 +335,27 @@ class JudicialAiEngine {
                 addAll(plaintiffBitmaps)
                 addAll(defendantBitmaps)
             }
-            val result = callCustomRestGenerate(
-                apiKey = customApiKey,
-                modelId = modelOption.modelId,
-                promptText = buildString {
-                    appendLine(promptText)
-                    if (textDocBundle.isNotBlank()) appendLine(textDocBundle)
-                    appendLine()
-                    appendLine("ማሳሰቢያ፡ የመጀመሪያዎቹ ${plaintiffBitmaps.size} ፎቶዎች የከሳሽ/ይግባኝ ባይ ክስ፣ ቀጣዮቹ ${defendantBitmaps.size} ፎቶዎች የተከሳሽ/መልስ ሰጪ መልስ ናቸው።")
-                },
-                images = combinedImages,
-                inlinePdfs = inlinePdfs.map { it.second }
-            )
-            onStreamProgress(result)
-            return result
+            try {
+                val result = callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = modelOption.modelId,
+                    promptText = buildString {
+                        appendLine(promptText)
+                        if (textDocBundle.isNotBlank()) appendLine(textDocBundle)
+                        appendLine()
+                        appendLine("ማሳሰቢያ፡ የመጀመሪያዎቹ ${plaintiffBitmaps.size} ፎቶዎች የከሳሽ/ይግባኝ ባይ ክስ፣ ቀጣዮቹ ${defendantBitmaps.size} ፎቶዎች የተከሳሽ/መልስ ሰጪ መልስ ናቸው።")
+                    },
+                    images = combinedImages,
+                    inlinePdfs = inlinePdfs.map { it.second }
+                )
+                onStreamProgress(result)
+                return result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom API key failed in Step 1, falling back to Firebase AI Logic: ${e.message}")
+            }
         }
 
         val multiModalContent: Content = content {
@@ -365,14 +432,21 @@ class JudicialAiEngine {
         )
 
         if (useCustomKey && customApiKey.isNotBlank()) {
-            val result = callCustomRestGenerate(
-                apiKey = customApiKey,
-                modelId = modelOption.modelId,
-                promptText = promptText,
-                images = emptyList()
-            )
-            onStreamProgress(result)
-            return result
+            try {
+                val result = callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = modelOption.modelId,
+                    promptText = promptText,
+                    images = emptyList()
+                )
+                onStreamProgress(result)
+                return result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom API key failed in Step 2, falling back to Firebase AI Logic: ${e.message}")
+            }
         }
 
         return executeFirebaseWithRetryAndFallback(modelOption) { model ->
@@ -407,14 +481,22 @@ class JudicialAiEngine {
         )
 
         if (useCustomKey && customApiKey.isNotBlank()) {
-            val result = callCustomRestGenerate(
-                apiKey = customApiKey,
-                modelId = modelOption.modelId,
-                promptText = prompt,
-                images = emptyList()
-            )
-            onStreamProgress(result)
-            return result
+            try {
+                val result = callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = modelOption.modelId,
+                    promptText = prompt,
+                    images = emptyList(),
+                    history = history.takeLast(6)
+                )
+                onStreamProgress(result)
+                return result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom API key failed in refineDraftWithChat, falling back to Firebase AI Logic: ${e.message}")
+            }
         }
 
         val chatHistory = history.takeLast(6).map { msg ->
@@ -444,12 +526,19 @@ class JudicialAiEngine {
         modelOption: AiModelOption
     ): String {
         if (useCustomKey && customApiKey.isNotBlank()) {
-            return callCustomRestGenerate(
-                apiKey = customApiKey,
-                modelId = modelOption.modelId,
-                promptText = JudicialPrompts.PDF_TRANSCRIPTION_PROMPT,
-                images = pages
-            )
+            try {
+                return callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = modelOption.modelId,
+                    promptText = JudicialPrompts.PDF_TRANSCRIPTION_PROMPT,
+                    images = pages
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom API key failed in transcribePdfPages, falling back to Firebase AI Logic: ${e.message}")
+            }
         }
 
         val payload = content {
@@ -509,18 +598,25 @@ class JudicialAiEngine {
         val recentHistory = history.takeLast(12)
 
         if (useCustomKey && customApiKey.isNotBlank()) {
-            val restResp = callCustomRestGenerateDetailed(
-                apiKey = customApiKey,
-                modelId = modelOption.modelId,
-                promptText = promptWithContext,
-                images = emptyList(),
-                inlinePdfs = inlinePdfs.map { it.second },
-                enableGoogleSearch = enableGoogleSearch,
-                systemInstructionText = JudicialPrompts.COMPANION_LEGAL_SYSTEM_INSTRUCTION,
-                history = recentHistory
-            )
-            onStreamProgress(restResp.text)
-            return restResp
+            try {
+                val restResp = callCustomRestGenerateDetailed(
+                    apiKey = customApiKey,
+                    modelId = modelOption.modelId,
+                    promptText = promptWithContext,
+                    images = emptyList(),
+                    inlinePdfs = inlinePdfs.map { it.second },
+                    enableGoogleSearch = enableGoogleSearch,
+                    systemInstructionText = JudicialPrompts.COMPANION_LEGAL_SYSTEM_INSTRUCTION,
+                    history = recentHistory
+                )
+                onStreamProgress(restResp.text)
+                return restResp
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom API key failed in companion chat, falling back to Firebase AI Logic: ${e.message}")
+            }
         }
 
         val chatHistory = recentHistory.map { msg ->
@@ -621,21 +717,6 @@ class JudicialAiEngine {
             optionalProperties = listOf("missingItems")
         )
 
-        val triageModel = Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = triageSchema
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
-            },
-            systemInstruction = content {
-                text("You are an Ethiopian court case triage engine. Return strictly valid JSON matching the schema with Amharic text values.")
-            }
-        )
-
         val inlinePdfs = withContext(Dispatchers.IO) {
             (plaintiffDocs + defendantDocs).filter { it.isPdf }.take(3).mapNotNull { doc ->
                 val f = File(doc.localCachePath)
@@ -668,16 +749,51 @@ class JudicialAiEngine {
                 }
         }
 
-        val rawJson = withTimeout(40_000L) {
-            val sb = StringBuilder()
-            triageModel.generateContentStream(payload).collect { chunk ->
-                sb.append(chunk.text.orEmpty())
+        val triageCandidates = listOf(
+            "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
+            "gemini-4-hydrogen" to ThinkingLevel.LOW
+        )
+        var rawJson = ""
+        var lastTriageErr: Exception? = null
+        for ((modelName, level) in triageCandidates) {
+            try {
+                val triageModel = Firebase.ai.generativeModel(
+                    modelName = modelName,
+                    generationConfig = generationConfig {
+                        responseMimeType = "application/json"
+                        responseSchema = triageSchema
+                        maxOutputTokens = 4096
+                        thinkingConfig = thinkingConfig {
+                            thinkingLevel = level
+                        }
+                    },
+                    systemInstruction = content {
+                        text("You are an Ethiopian court case triage engine. Return strictly valid JSON matching the schema with Amharic text values.")
+                    }
+                )
+                rawJson = withTimeout(40_000L) {
+                    val sb = StringBuilder()
+                    triageModel.generateContentStream(payload).collect { chunk ->
+                        sb.append(chunk.text.orEmpty())
+                    }
+                    sb.toString()
+                }
+                if (rawJson.isNotBlank()) break
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                lastTriageErr = e
+            } catch (e: Exception) {
+                lastTriageErr = e
+                if (isNetworkOfflineError(e) || isAppCheckFailure(e)) throw e
+                Log.w(TAG, "Triage model $modelName failed, trying fallback", e)
             }
-            sb.toString()
         }
-        require(rawJson.isNotBlank()) { "የመዝገብ ፍተሻ ውጤት አልተገኘም።" }
+        if (rawJson.isBlank()) {
+            throw lastTriageErr ?: IllegalStateException("የመዝገብ ፍተሻ ውጤት አልተገኘም።")
+        }
 
-        val json = JSONObject(rawJson)
+        val cleanJson = stripMarkdownJsonFence(rawJson)
+        val json = JSONObject(cleanJson)
         val recType = CaseType.fromName(json.optString("recommendedCaseType", selectedCaseType.name))
         val checklistArr = json.optJSONArray("checklist") ?: JSONArray()
         val checklist = (0 until checklistArr.length()).mapNotNull { idx ->
@@ -731,32 +847,52 @@ class JudicialAiEngine {
             )
         )
 
-        val searchModel = Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = searchSchema
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
-            },
-            systemInstruction = content {
-                text("You rank Ethiopian judicial archives by semantic legal relevance. Return only valid JSON matching the schema.")
-            }
-        )
-
         val prompt = JudicialPrompts.buildSemanticSearchPrompt(query, candidates.take(45))
-        val rawJson = withTimeout(35_000L) {
-            val sb = StringBuilder()
-            searchModel.generateContentStream(prompt).collect { chunk ->
-                sb.append(chunk.text.orEmpty())
+        val searchCandidates = listOf(
+            "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
+            "gemini-4-hydrogen" to ThinkingLevel.LOW
+        )
+        var rawJson = ""
+        var lastSearchErr: Exception? = null
+        for ((modelName, level) in searchCandidates) {
+            try {
+                val searchModel = Firebase.ai.generativeModel(
+                    modelName = modelName,
+                    generationConfig = generationConfig {
+                        responseMimeType = "application/json"
+                        responseSchema = searchSchema
+                        maxOutputTokens = 4096
+                        thinkingConfig = thinkingConfig {
+                            thinkingLevel = level
+                        }
+                    },
+                    systemInstruction = content {
+                        text("You rank Ethiopian judicial archives by semantic legal relevance. Return only valid JSON matching the schema.")
+                    }
+                )
+                rawJson = withTimeout(35_000L) {
+                    val sb = StringBuilder()
+                    searchModel.generateContentStream(prompt).collect { chunk ->
+                        sb.append(chunk.text.orEmpty())
+                    }
+                    sb.toString()
+                }
+                if (rawJson.isNotBlank()) break
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                lastSearchErr = e
+            } catch (e: Exception) {
+                lastSearchErr = e
+                if (isNetworkOfflineError(e) || isAppCheckFailure(e)) throw e
+                Log.w(TAG, "Semantic search model $modelName failed, trying fallback", e)
             }
-            sb.toString()
         }
-        if (rawJson.isBlank()) return emptyList()
+        if (rawJson.isBlank()) {
+            if (lastSearchErr != null) throw lastSearchErr
+            return emptyList()
+        }
 
-        val root = JSONObject(rawJson)
+        val root = JSONObject(stripMarkdownJsonFence(rawJson))
         val arr = root.optJSONArray("matches") ?: return emptyList()
         val validIds = candidates.map { it.id }.toSet()
         return (0 until arr.length()).mapNotNull { idx ->
@@ -792,16 +928,23 @@ class JudicialAiEngine {
         val promptText = JudicialPrompts.buildAudioTranscriptionPrompt(contextHint)
 
         if (useCustomKey && customApiKey.isNotBlank()) {
-            val result = callCustomRestGenerate(
-                apiKey = customApiKey,
-                modelId = modelOption.modelId,
-                promptText = promptText,
-                images = emptyList(),
-                inlineAudio = audioBytes to mimeType,
-                systemInstructionText = JudicialPrompts.AUDIO_TRANSCRIPTION_SYSTEM_INSTRUCTION
-            )
-            onStreamProgress(result)
-            return result
+            try {
+                val result = callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = modelOption.modelId,
+                    promptText = promptText,
+                    images = emptyList(),
+                    inlineAudio = audioBytes to mimeType,
+                    systemInstructionText = JudicialPrompts.AUDIO_TRANSCRIPTION_SYSTEM_INSTRUCTION
+                )
+                onStreamProgress(result)
+                return result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom API key failed in transcribeAudioToText, falling back to Firebase AI Logic: ${e.message}")
+            }
         }
 
         val payload = content {
@@ -952,95 +1095,149 @@ class JudicialAiEngine {
             put(JSONObject().put("role", "user").put("parts", parts))
         }
 
-        val bodyJson = JSONObject().apply {
-            put(
-                "system_instruction",
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstructionText)))
-            )
-            put("contents", contentsArray)
-            if (enableGoogleSearch) {
-                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+        val normalizedPrimary = normalizeModelId(modelId)
+        val modelCandidates = listOf(
+            normalizedPrimary,
+            AiModelOption.HYDROGEN.modelId,
+            AiModelOption.FLASH_38.modelId,
+            AiModelOption.FLASH_LITE_35.modelId
+        ).distinct()
+
+        val attempts = buildList {
+            modelCandidates.forEach { candidateId ->
+                add(candidateId to enableGoogleSearch)
             }
-            put("generationConfig", JSONObject().put("maxOutputTokens", 16384))
+            if (enableGoogleSearch) {
+                add(AiModelOption.FLASH_LITE_35.modelId to false)
+            }
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
         var lastException: Exception? = null
 
-        for (attempt in 0 until MAX_RETRIES) {
-            currentCoroutineContext().ensureActive()
-            val request = Request.Builder()
-                .url(url)
-                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-
-            try {
-                okHttpClient.newCall(request).execute().use { response ->
-                    val rawBody = response.body?.string().orEmpty()
-                    if (response.isSuccessful) {
-                        val json = JSONObject(rawBody)
-                        val candidates = json.optJSONArray("candidates")
-                        val firstCandidate = candidates?.optJSONObject(0)
-                        val contentObj = firstCandidate?.optJSONObject("content")
-                        val respParts = contentObj?.optJSONArray("parts")
-                        val textOut = buildString {
-                            if (respParts != null) {
-                                for (i in 0 until respParts.length()) {
-                                    append(respParts.optJSONObject(i)?.optString("text").orEmpty())
-                                }
+        for ((candidateId, useSearchTool) in attempts) {
+            var includeThinkingConfig = true
+            for (attempt in 0 until MAX_SAME_MODEL_ATTEMPTS) {
+                currentCoroutineContext().ensureActive()
+                val bodyJson = JSONObject().apply {
+                    put(
+                        "system_instruction",
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstructionText)))
+                    )
+                    put("contents", contentsArray)
+                    if (useSearchTool) {
+                        put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                    }
+                    put(
+                        "generationConfig",
+                        JSONObject().apply {
+                            put("maxOutputTokens", 16384)
+                            if (includeThinkingConfig) {
+                                put(
+                                    "thinkingConfig",
+                                    JSONObject().put("thinkingLevel", restThinkingLevelName(candidateId))
+                                )
                             }
-                        }.trim()
-                        if (textOut.isBlank()) {
-                            throw IllegalStateException("ሞዴሉ ባዶ ምላሽ መልሷል።")
                         }
-                        val gm = firstCandidate?.optJSONObject("groundingMetadata")
-                        val chunks = gm?.optJSONArray("groundingChunks")
-                        val sources = buildList {
-                            if (chunks != null) {
-                                for (i in 0 until chunks.length()) {
-                                    val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
-                                    val uri = web.optString("uri", "")
-                                    if (uri.isNotBlank()) {
-                                        add(
-                                            GroundedSource(
-                                                title = web.optString("title", uri).ifBlank { uri },
-                                                uri = uri
+                    )
+                }
+
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$candidateId:generateContent?key=$apiKey"
+                val request = Request.Builder()
+                    .url(url)
+                    .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                try {
+                    okHttpClient.newCall(request).execute().use { response ->
+                        val rawBody = response.body?.string().orEmpty()
+                        if (response.isSuccessful) {
+                            val json = JSONObject(rawBody)
+                            val candidates = json.optJSONArray("candidates")
+                            val firstCandidate = candidates?.optJSONObject(0)
+                            val contentObj = firstCandidate?.optJSONObject("content")
+                            val respParts = contentObj?.optJSONArray("parts")
+                            val textOut = buildString {
+                                if (respParts != null) {
+                                    for (i in 0 until respParts.length()) {
+                                        append(respParts.optJSONObject(i)?.optString("text").orEmpty())
+                                    }
+                                }
+                            }.trim()
+                            if (textOut.isBlank()) {
+                                throw IllegalStateException("ሞዴሉ ባዶ ምላሽ መልሷል።")
+                            }
+                            val gm = firstCandidate?.optJSONObject("groundingMetadata")
+                            val chunks = gm?.optJSONArray("groundingChunks")
+                            val sources = buildList {
+                                if (chunks != null) {
+                                    for (i in 0 until chunks.length()) {
+                                        val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                                        val uri = web.optString("uri", "")
+                                        if (uri.isNotBlank()) {
+                                            add(
+                                                GroundedSource(
+                                                    title = web.optString("title", uri).ifBlank { uri },
+                                                    uri = uri
+                                                )
                                             )
-                                        )
+                                        }
                                     }
                                 }
                             }
+                            val suggestionHtml = gm?.optJSONObject("searchEntryPoint")
+                                ?.optString("renderedContent", "")
+                                .orEmpty()
+                            return@withContext CompanionChatReply(
+                                text = textOut,
+                                sources = sources,
+                                searchSuggestionHtml = suggestionHtml
+                            )
                         }
-                        val suggestionHtml = gm?.optJSONObject("searchEntryPoint")
-                            ?.optString("renderedContent", "")
-                            .orEmpty()
-                        return@withContext CompanionChatReply(
-                            text = textOut,
-                            sources = sources,
-                            searchSuggestionHtml = suggestionHtml
-                        )
-                    }
 
-                    val code = response.code
-                    if ((code == 429 || code == 503 || code == 504) && attempt < MAX_RETRIES - 1) {
-                        lastException = IllegalStateException("HTTP $code: $rawBody")
-                        delay(1200L * (1 shl attempt))
-                    } else {
-                        throw IllegalStateException("የAPI ስህተት ($code): ${extractRestErrorMessage(rawBody)}")
+                        val code = response.code
+                        val errMsg = extractRestErrorMessage(rawBody)
+                        if (code == 400 && "thinking" in errMsg.lowercase() && includeThinkingConfig) {
+                            includeThinkingConfig = false
+                            continue
+                        }
+                        if (isInvalidApiKeyError(errMsg) || code == 401) {
+                            throw IllegalStateException("የAPI ስህተት ($code): $errMsg")
+                        }
+                        lastException = IllegalStateException("የAPI ስህተት ($code): $errMsg")
+                        if ((code == 429 || code == 503 || code == 504) && attempt < MAX_SAME_MODEL_ATTEMPTS - 1) {
+                            delay(900L * (attempt + 1))
+                            continue
+                        }
+                        // 404/403/400/exhausted 429 -> advance to next candidate model
+                        break
                     }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastException = e
-                if (attempt < MAX_RETRIES - 1 && (e.message?.contains("429") == true || e.message?.contains("503") == true)) {
-                    delay(1200L * (1 shl attempt))
-                } else {
+                } catch (e: CancellationException) {
                     throw e
+                } catch (e: Exception) {
+                    lastException = e
+                    if (isNetworkOfflineError(e) || isInvalidApiKeyError(e.message.orEmpty())) {
+                        throw e
+                    }
+                    if (attempt < MAX_SAME_MODEL_ATTEMPTS - 1 && isTransientRetryable(e)) {
+                        delay(900L * (attempt + 1))
+                    } else {
+                        break
+                    }
                 }
             }
         }
         throw lastException ?: IllegalStateException("ያልታወቀ የግንኙነት ስህተት ተከስቷል።")
+    }
+
+    private fun stripMarkdownJsonFence(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        return trimmed
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
     }
 
     private fun extractRestErrorMessage(rawBody: String): String {
@@ -1055,11 +1252,13 @@ class JudicialAiEngine {
         return when {
             e is TimeoutCancellationException || "timeout" in lower || "deadline" in lower ->
                 "የጥያቄው ጊዜ አልቋል። የፎቶዎችን ብዛት ይቀንሱ ወይም እንደገና ይሞክሩ።"
+            "app check" in lower || "appcheck" in lower ->
+                "የFirebase App Check ማረጋገጫ ችግር ተከስቷል። እባክዎ የራስዎን API Key ይጠቀሙ ወይም መተግበሪያውን ዘግተው ይክፈቱ።"
             "429" in lower || "quota" in lower || "resource_exhausted" in lower || "rate limit" in lower ->
-                "የአገልግሎት ኮታ (429) ለጊዜው ሞልቷል። እባክዎ ትንሽ ቆይተው ይሞክሩ።"
+                "የአገልግሎት ኮታ (429) ለጊዜው ሞልቷል። የግል API Key እየተጠቀሙ ከሆነ ወደ ነባሪ Firebase AI መልሰው ይሞክሩ።"
             "503" in lower || "overloaded" in lower || "unavailable" in lower ->
                 "የGemini አገልጋይ ለጊዜው ተጨናንቋል (503)። እባክዎ እንደገና ይሞክሩ።"
-            "401" in lower || "403" in lower || "api key" in lower || "permission" in lower ->
+            "401" in lower || "403" in lower || "api key" in lower || "api_key_invalid" in lower || "permission" in lower ->
                 "የማረጋገጫ ወይም የAPI Key ችግር ተከስቷል ($msg)።"
             "unknownhost" in lower || "connect" in lower || "network" in lower ->
                 "የኢንተርኔት ግንኙነት የለም። መረጃዎ በስልኩ ላይ ተቀምጧል፤ መስመር ሲኖር ይሞክሩ።"

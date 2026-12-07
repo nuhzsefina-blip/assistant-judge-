@@ -59,7 +59,9 @@ class SettingsRepository(private val context: Context) {
         JudicialSettings(
             customApiKey = prefs[Keys.CUSTOM_API_KEY].orEmpty(),
             useCustomApiKey = prefs[Keys.USE_CUSTOM_API_KEY] ?: false,
-            preferredModelId = prefs[Keys.PREFERRED_MODEL_ID] ?: AiModelOption.HYDROGEN.modelId,
+            preferredModelId = AiModelOption.fromModelId(
+                prefs[Keys.PREFERRED_MODEL_ID] ?: AiModelOption.HYDROGEN.modelId
+            ).modelId,
             lockEnabled = prefs[Keys.LOCK_ENABLED] ?: false,
             archiveLockEnabled = prefs[Keys.ARCHIVE_LOCK_ENABLED] ?: true,
             passcodeHash = prefs[Keys.PASSCODE_HASH].orEmpty(),

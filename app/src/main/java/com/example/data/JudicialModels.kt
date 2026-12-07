@@ -60,12 +60,15 @@ enum class ThemeMode(val amharicLabel: String) {
 
 enum class AiModelOption(val modelId: String, val displayLabel: String) {
     HYDROGEN("gemini-4-hydrogen", "Gemini 4 Hydrogen (ነባሪ/ፈጣን)"),
-    ARGON("gemini-4-argon", "Gemini 4 Argon (ጥልቅ ትንተና)"),
-    FLASH_38("gemini-3.8-flash", "Gemini 3.8 Flash");
+    CARBON("gemini-4-carbon", "Gemini 4 Carbon (ጥልቅ ትንተና)"),
+    FLASH_38("gemini-3.8-flash", "Gemini 3.8 Flash"),
+    FLASH_LITE_35("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (ከፍተኛ ኮታ)");
 
     companion object {
-        fun fromModelId(id: String): AiModelOption =
-            entries.firstOrNull { it.modelId == id } ?: HYDROGEN
+        fun fromModelId(id: String): AiModelOption = when (id) {
+            "gemini-4-argon" -> CARBON
+            else -> entries.firstOrNull { it.modelId == id } ?: HYDROGEN
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 package com.example.sync
 
+import android.accounts.Account
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
@@ -14,6 +15,7 @@ import com.example.R
 import com.example.data.CaseEntity
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -29,7 +31,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -153,10 +154,19 @@ class GoogleDriveSyncService(private val context: Context) {
         }
     }
 
-    suspend fun authorizeDriveAccess(activity: Activity): DriveAuthOutcome {
+    suspend fun authorizeDriveAccess(
+        activity: Activity,
+        accountEmail: String = ""
+    ): DriveAuthOutcome {
         val scopes = listOf(Scope(SCOPE_DRIVE_FILE), Scope(SCOPE_DRIVE_APPDATA))
+        val effectiveEmail = accountEmail.ifBlank { Firebase.auth.currentUser?.email.orEmpty() }
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(scopes)
+            .apply {
+                if (effectiveEmail.isNotBlank()) {
+                    setAccount(Account(effectiveEmail, "com.google"))
+                }
+            }
             .build()
 
         val result = suspendCancellableCoroutine { cont ->
@@ -176,9 +186,13 @@ class GoogleDriveSyncService(private val context: Context) {
         }
     }
 
-    fun extractTokenFromConsentResult(data: Intent?): String? {
-        val authResult = Identity.getAuthorizationClient(context)
-            .getAuthorizationResultFromIntent(data)
+    fun extractTokenFromConsentResult(activity: Activity?, data: Intent?): String? {
+        val client = if (activity != null) {
+            Identity.getAuthorizationClient(activity)
+        } else {
+            Identity.getAuthorizationClient(context)
+        }
+        val authResult = client.getAuthorizationResultFromIntent(data)
         return authResult.accessToken
     }
 
@@ -186,8 +200,19 @@ class GoogleDriveSyncService(private val context: Context) {
         accessToken: String,
         localCases: List<CaseEntity>
     ): DriveSyncReport = withContext(Dispatchers.IO) {
-        val folderId = findOrCreateDriveFolder(accessToken)
-        val existingBackup = findBackupFile(accessToken, folderId)
+        val (parentId, useAppDataFolder) = try {
+            findOrCreateDriveFolder(accessToken) to false
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            if ("(403)" in msg || "(404)" in msg) {
+                Log.w(TAG, "Visible Drive folder unavailable ($msg); falling back to appDataFolder")
+                "appDataFolder" to true
+            } else {
+                throw e
+            }
+        }
+
+        val existingBackup = findBackupFile(accessToken, parentId, useAppDataFolder)
 
         val remoteCases = if (existingBackup != null) {
             downloadBackupCases(accessToken, existingBackup)
@@ -220,7 +245,7 @@ class GoogleDriveSyncService(private val context: Context) {
         if (existingBackup != null) {
             updateDriveFile(accessToken, existingBackup, payloadJson)
         } else {
-            createDriveFile(accessToken, folderId, payloadJson)
+            createDriveFile(accessToken, parentId, payloadJson)
         }
 
         DriveSyncReport(
@@ -270,20 +295,30 @@ class GoogleDriveSyncService(private val context: Context) {
         }
     }
 
-    private fun findBackupFile(token: String, folderId: String): String? {
+    private fun findBackupFile(
+        token: String,
+        parentId: String,
+        useAppDataFolder: Boolean
+    ): String? {
         val query = URLEncoder.encode(
-            "name='$BACKUP_FILE_NAME' and '$folderId' in parents and trashed=false",
+            "name='$BACKUP_FILE_NAME' and '$parentId' in parents and trashed=false",
             "UTF-8"
         )
+        val spacesParam = if (useAppDataFolder) "&spaces=appDataFolder" else ""
         val req = Request.Builder()
-            .url("https://www.googleapis.com/drive/v3/files?q=$query&fields=files(id,name,modifiedTime)")
+            .url("https://www.googleapis.com/drive/v3/files?q=$query$spacesParam&fields=files(id,name,modifiedTime)")
             .header("Authorization", "Bearer $token")
             .get()
             .build()
 
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) return null
+            if (!resp.isSuccessful) {
+                if (resp.code == 401 || resp.code == 403) {
+                    throw IllegalStateException("የGoogle Drive መዳረሻ ተከልክሏል (${resp.code}): ${extractDriveErrorMessage(body)}")
+                }
+                return null
+            }
             val files = JSONObject(body).optJSONArray("files")
             if (files != null && files.length() > 0) {
                 return files.getJSONObject(0).getString("id")
@@ -306,36 +341,27 @@ class GoogleDriveSyncService(private val context: Context) {
         }
     }
 
-    private fun createDriveFile(token: String, folderId: String, jsonPayload: String) {
+    private fun createDriveFile(token: String, parentId: String, jsonPayload: String) {
         val metadata = JSONObject()
             .put("name", BACKUP_FILE_NAME)
-            .put("parents", JSONArray().put(folderId))
+            .put("parents", JSONArray().put(parentId))
             .put("mimeType", "application/json")
 
-        val body = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addPart(
-                okhttp3.Headers.headersOf("Content-Type", "application/json; charset=UTF-8"),
-                metadata.toString().toRequestBody("application/json".toMediaType())
-            )
-            .addPart(
-                okhttp3.Headers.headersOf("Content-Type", "application/json; charset=UTF-8"),
-                jsonPayload.toRequestBody("application/json".toMediaType())
-            )
-            .build()
-
-        val req = Request.Builder()
-            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
+        val createMetaReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files?fields=id")
             .header("Authorization", "Bearer $token")
-            .post(body)
+            .post(metadata.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        client.newCall(req).execute().use { resp ->
+        val newFileId = client.newCall(createMetaReq).execute().use { resp ->
+            val respBody = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                val err = resp.body?.string().orEmpty()
-                throw IllegalStateException("ወደ Google Drive መላክ አልተቻለም (${resp.code}): $err")
+                throw IllegalStateException("ወደ Google Drive መላክ አልተቻለም (${resp.code}): ${extractDriveErrorMessage(respBody)}")
             }
+            JSONObject(respBody).getString("id")
         }
+
+        updateDriveFile(token, newFileId, jsonPayload)
     }
 
     private fun updateDriveFile(token: String, fileId: String, jsonPayload: String) {
@@ -348,8 +374,30 @@ class GoogleDriveSyncService(private val context: Context) {
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 val err = resp.body?.string().orEmpty()
-                throw IllegalStateException("የGoogle Drive ማህደርን ማዘመን አልተቻለም (${resp.code}): $err")
+                throw IllegalStateException("የGoogle Drive ማህደርን ማዘመን አልተቻለም (${resp.code}): ${extractDriveErrorMessage(err)}")
             }
+        }
+    }
+
+    private fun extractDriveErrorMessage(rawBody: String): String = runCatching {
+        JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+    }.getOrDefault("").ifBlank { rawBody.take(180) }
+
+    fun toAmharicDriveErrorMessage(e: Throwable): String {
+        val msg = e.message.orEmpty()
+        val lower = msg.lowercase()
+        if (e is ApiException) {
+            return "የGoogle Drive ፈቃድ ስህተት (${e.statusCode})፡ እባክዎ Google መለያዎን ደግመው ይምረጡ።"
+        }
+        return when {
+            "401" in lower || "invalid credentials" in lower ->
+                "የGoogle Drive ፈቃድ ጊዜው አልፏል (401)። እባክዎ 'አሁን አመሳስል' የሚለውን ደግመው ይጫኑ።"
+            "403" in lower || "access_denied" in lower || "insufficient" in lower || "has not been used" in lower ->
+                "የGoogle Drive አገልግሎት ፈቃድ ችግር (403)፡ $msg"
+            "unknownhost" in lower || "connect" in lower || "network" in lower ->
+                "የኢንተርኔት ግንኙነት የለም። መስመር ሲኖር Drive ማመሳሰልን ይሞክሩ።"
+            msg.isNotBlank() -> msg
+            else -> "የGoogle Drive ማመሳሰል አልተሳካም።"
         }
     }
 

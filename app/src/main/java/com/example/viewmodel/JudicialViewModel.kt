@@ -231,6 +231,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         JudicialNotificationHelper.ensureChannel(appContext)
         viewModelScope.launch {
             val loadedSettings = settingsRepository.settingsFlow.first()
+            if (loadedSettings.preferredModelId == "gemini-4-argon") {
+                settingsRepository.setPreferredModel(AiModelOption.CARBON.modelId)
+            }
             if (loadedSettings.lockEnabled) {
                 _isLocked.value = true
             }
@@ -798,6 +801,35 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun retryLastCompanionMessage(forceUseFirebase: Boolean = false) {
+        if (_isCompanionThinking.value) return
+        val currentMessages = _companionMessages.value
+        val lastUserIdx = currentMessages.indexOfLast { it.role == "user" }
+        if (lastUserIdx < 0) return
+
+        val lastUserMsg = currentMessages[lastUserIdx]
+        val effectiveQuery = lastUserMsg.content.removePrefix("🎤 ").trim()
+        if (effectiveQuery.isBlank()) return
+
+        val fromVoice = lastUserMsg.content.startsWith("🎤 ")
+        val priorHistory = currentMessages.take(lastUserIdx)
+        val pendingDocs = _companionAttachedDocs.value
+
+        stopVoicePlayback()
+        _companionError.value = null
+        _companionStreamingText.value = ""
+        _isCompanionThinking.value = true
+
+        executeCompanionTurn(
+            effectiveQuery = effectiveQuery,
+            priorHistory = priorHistory,
+            historyWithUserMsg = currentMessages,
+            pendingDocs = pendingDocs,
+            fromVoice = fromVoice,
+            forceUseFirebase = forceUseFirebase
+        )
+    }
+
     fun sendCompanionMessage(userText: String, fromVoice: Boolean = false) {
         val trimmed = userText.trim()
         val pendingDocs = _companionAttachedDocs.value
@@ -831,6 +863,23 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
+        executeCompanionTurn(
+            effectiveQuery = effectiveQuery,
+            priorHistory = priorHistory,
+            historyWithUserMsg = withUserMsg,
+            pendingDocs = pendingDocs,
+            fromVoice = fromVoice
+        )
+    }
+
+    private fun executeCompanionTurn(
+        effectiveQuery: String,
+        priorHistory: List<RefinementMessage>,
+        historyWithUserMsg: List<RefinementMessage>,
+        pendingDocs: List<AttachedDocumentFile>,
+        fromVoice: Boolean,
+        forceUseFirebase: Boolean = false
+    ) {
         activeCompanionJob?.cancel()
         activeCompanionJob = viewModelScope.launch {
             val currentSettings = settings.value
@@ -861,8 +910,8 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     activeCaseContext = activeContext,
                     attachedDocs = pendingDocs,
                     enableGoogleSearch = currentSettings.googleSearchEnabled,
-                    customApiKey = currentSettings.customApiKey,
-                    useCustomKey = currentSettings.useCustomApiKey,
+                    customApiKey = if (forceUseFirebase) "" else currentSettings.customApiKey,
+                    useCustomKey = !forceUseFirebase && currentSettings.useCustomApiKey,
                     modelOption = modelOption,
                     onStreamProgress = { partial ->
                         _companionStreamingText.value = partial
@@ -878,7 +927,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                         sources = reply.sources,
                         searchSuggestionHtml = reply.searchSuggestionHtml
                     )
-                    val updatedHistory = (withUserMsg + assistantMsg).takeLast(40)
+                    val updatedHistory = (historyWithUserMsg + assistantMsg).takeLast(40)
                     _companionMessages.value = updatedHistory
                     settingsRepository.saveCompanionChatJson(
                         JudicialRepository.encodeChatHistory(updatedHistory)
@@ -1265,6 +1314,15 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             settingsRepository.saveApiKeyConfig("", false)
             _apiTestStatus.value = "ሁኔታ: ወደ ነባሪ Firebase AI Logic ተመልሷል።"
+            _toastMessage.value = "ወደ ነባሪ Firebase AI Logic ተመልሷል።"
+        }
+    }
+
+    fun switchToFirebaseAiAndRetryCompanion() {
+        viewModelScope.launch {
+            settingsRepository.saveApiKeyConfig("", false)
+            _apiTestStatus.value = "ሁኔታ: ወደ ነባሪ Firebase AI Logic ተመልሷል።"
+            retryLastCompanionMessage(forceUseFirebase = true)
         }
     }
 
@@ -1322,7 +1380,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             _isSyncingDrive.value = true
             _driveSyncStatus.value = "Google Drive ፈቃድ እየተረጋገጠ ነው..."
             try {
-                when (val outcome = driveSyncService.authorizeDriveAccess(activity)) {
+                when (val outcome = driveSyncService.authorizeDriveAccess(activity, settings.value.googleEmail)) {
                     is DriveAuthOutcome.Authorized -> {
                         performDriveSyncWithToken(outcome.accessToken)
                     }
@@ -1334,7 +1392,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Drive authorization failed", e)
-                _driveSyncStatus.value = "የDrive ፈቃድ ስህተት፡ ${e.localizedMessage}"
+                val msg = driveSyncService.toAmharicDriveErrorMessage(e)
+                _driveSyncStatus.value = "የDrive ፈቃድ ስህተት፡ $msg"
+                _toastMessage.value = msg
                 _isSyncingDrive.value = false
             }
         }
@@ -1344,7 +1404,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         _pendingDriveConsentIntent.value = null
     }
 
-    fun onDriveConsentResult(resultOk: Boolean, data: Intent?) {
+    fun onDriveConsentResult(activity: Activity?, resultOk: Boolean, data: Intent?) {
         _pendingDriveConsentIntent.value = null
         if (!resultOk || data == null) {
             _isSyncingDrive.value = false
@@ -1353,7 +1413,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             try {
-                val token = driveSyncService.extractTokenFromConsentResult(data)
+                val token = driveSyncService.extractTokenFromConsentResult(activity, data)
                 if (token.isNullOrBlank()) {
                     _driveSyncStatus.value = "የGoogle Drive Token ማግኘት አልተቻለም።"
                     _isSyncingDrive.value = false
@@ -1362,7 +1422,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed extracting Drive consent token", e)
-                _driveSyncStatus.value = "የDrive ስህተት፡ ${e.localizedMessage}"
+                val msg = driveSyncService.toAmharicDriveErrorMessage(e)
+                _driveSyncStatus.value = msg
+                _toastMessage.value = msg
                 _isSyncingDrive.value = false
             }
         }
@@ -1385,8 +1447,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Google Drive sync failed", e)
-            _driveSyncStatus.value = "የDrive ማመሳሰል አልተሳካም፡ ${e.localizedMessage}"
-            _toastMessage.value = "የDrive ማመሳሰል አልተሳካም።"
+            val errMsg = driveSyncService.toAmharicDriveErrorMessage(e)
+            _driveSyncStatus.value = "የDrive ማመሳሰል አልተሳካም፡ $errMsg"
+            _toastMessage.value = "የDrive ማመሳሰል አልተሳካም፡ $errMsg"
         } finally {
             _isSyncingDrive.value = false
         }
