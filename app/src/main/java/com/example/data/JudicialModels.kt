@@ -69,8 +69,66 @@ enum class AiModelOption(val modelId: String, val displayLabel: String) {
     }
 }
 
+data class GroundedSource(
+    val title: String,
+    val uri: String
+)
+
 data class RefinementMessage(
     val role: String, // "user" or "model"
     val content: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val sources: List<GroundedSource> = emptyList(),
+    val searchSuggestionHtml: String = "",
+    val attachmentLabel: String = ""
 )
+
+data class AttachedDocumentFile(
+    val id: String,
+    val fileName: String,
+    val mimeType: String,
+    val localCachePath: String = "",
+    val extractedText: String = "",
+    val pageCountEstimate: Int = 0,
+    val sizeBytes: Long = 0L
+) {
+    val isPdf: Boolean
+        get() = mimeType == "application/pdf" || fileName.lowercase().endsWith(".pdf")
+}
+
+data class TriageChecklistItem(
+    val label: String,
+    val passed: Boolean,
+    val note: String = ""
+)
+
+data class CaseTriageResult(
+    val recommendedCaseType: CaseType,
+    val legalDomain: String,
+    val readinessScore: Int,
+    val urgencyLevel: String,
+    val decisionLabel: String,
+    val summaryReason: String,
+    val checklist: List<TriageChecklistItem>,
+    val missingItems: List<String>
+)
+
+data class SemanticArchiveMatch(
+    val caseId: String,
+    val relevanceScore: Int,
+    val reasonAmharic: String,
+    val matchedConcepts: List<String> = emptyList()
+)
+
+enum class CourtLanguage(val amharicLabel: String, val englishPromptName: String) {
+    AMHARIC("አማርኛ (Amharic)", "Amharic"),
+    AFAAN_OROMOO("Afaan Oromoo", "Afaan Oromoo (Oromo)"),
+    ENGLISH("English", "English"),
+    HARARI("ሐረሪ (Harari)", "Harari (Adare)")
+}
+
+enum class LiveSessionMode(val amharicLabel: String) {
+    LEGAL_CONVERSATION("ቀጥታ የሕግ ውይይት (Voice Chat)"),
+    COURT_TRANSLATION("ቀጥታ የችሎት ትርጉም (Live Translate)")
+}
+

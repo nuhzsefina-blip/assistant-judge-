@@ -70,6 +70,7 @@ import com.example.ui.components.DualNavigationMenuRow
 import com.example.ui.components.ExpandableApiKeyCard
 import com.example.ui.components.JudicialHeroHeader
 import com.example.ui.screens.ArchivesScreen
+import com.example.ui.screens.CompanionChatScreen
 import com.example.ui.screens.GoogleDriveSyncDialog
 import com.example.ui.screens.JudicialAuthScreen
 import com.example.ui.screens.JudicialLockOverlay
@@ -224,6 +225,29 @@ fun JudicialAssistantApp(
     val pendingDriveConsent by viewModel.pendingDriveConsentIntent.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
+    val companionMessages by viewModel.companionMessages.collectAsStateWithLifecycle()
+    val isCompanionThinking by viewModel.isCompanionThinking.collectAsStateWithLifecycle()
+    val companionStreamingText by viewModel.companionStreamingText.collectAsStateWithLifecycle()
+    val companionError by viewModel.companionError.collectAsStateWithLifecycle()
+
+    val isRecordingAudio by viewModel.isRecordingAudio.collectAsStateWithLifecycle()
+    val recordingDurationSec by viewModel.recordingDurationSec.collectAsStateWithLifecycle()
+    val recordingTarget by viewModel.recordingTarget.collectAsStateWithLifecycle()
+    val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsStateWithLifecycle()
+    val transcribedDraftPreview by viewModel.transcribedDraftPreview.collectAsStateWithLifecycle()
+    val isSynthesizingSpeech by viewModel.isSynthesizingSpeech.collectAsStateWithLifecycle()
+    val isPlayingSpeech by viewModel.isPlayingSpeech.collectAsStateWithLifecycle()
+    val speakingMsgTimestamp by viewModel.speakingMsgTimestamp.collectAsStateWithLifecycle()
+
+    val isTriagingCase by viewModel.isTriagingCase.collectAsStateWithLifecycle()
+    val companionAttachedDocs by viewModel.companionAttachedDocs.collectAsStateWithLifecycle()
+    val isSmartSearchingArchives by viewModel.isSmartSearchingArchives.collectAsStateWithLifecycle()
+    val semanticMatches by viewModel.semanticMatches.collectAsStateWithLifecycle()
+    val semanticSearchActive by viewModel.semanticSearchActive.collectAsStateWithLifecycle()
+    val liveSessionState by viewModel.liveSessionState.collectAsStateWithLifecycle()
+    val liveInputTranscript by viewModel.liveInputTranscript.collectAsStateWithLifecycle()
+    val liveOutputTranscript by viewModel.liveOutputTranscript.collectAsStateWithLifecycle()
+
     val cloudCasesState by firestoreViewModel.cloudCasesState.collectAsStateWithLifecycle()
     val isSyncingFirestore by firestoreViewModel.isSyncing.collectAsStateWithLifecycle()
     val firestoreStatus by firestoreViewModel.lastSyncStatus.collectAsStateWithLifecycle()
@@ -287,7 +311,7 @@ fun JudicialAssistantApp(
         }
     }
 
-    if (activeTab == NavTab.ARCHIVES) {
+    if (activeTab == NavTab.ARCHIVES || activeTab == NavTab.COMPANION_CHAT) {
         BackHandler {
             viewModel.selectTab(NavTab.WORKSPACE)
         }
@@ -357,6 +381,7 @@ fun JudicialAssistantApp(
                         activeTab = activeTab,
                         archiveCount = archivedCases.size,
                         archiveLockEnabled = settings.archiveLockEnabled,
+                        companionMessageCount = companionMessages.size,
                         onSelectTab = { tab ->
                             viewModel.selectTab(tab)
                         }
@@ -381,7 +406,23 @@ fun JudicialAssistantApp(
                                 onRemovePlaintiffImage = viewModel::removePlaintiffImage,
                                 onAddDefendantImages = viewModel::addDefendantImages,
                                 onRemoveDefendantImage = viewModel::removeDefendantImage,
-                                onGenerateClick = viewModel::generateTwoStepJudgment,
+                                onAddPlaintiffDocs = viewModel::addPlaintiffDocuments,
+                                onRemovePlaintiffDoc = viewModel::removePlaintiffDocument,
+                                onAddDefendantDocs = viewModel::addDefendantDocuments,
+                                onRemoveDefendantDoc = viewModel::removeDefendantDocument,
+                                isTriagingCase = isTriagingCase,
+                                onRunTriageClick = viewModel::runCaseTriageEvaluation,
+                                onApplyTriageCaseType = viewModel::applyTriageRecommendedCaseType,
+                                onRunStep1Click = viewModel::runStep1ExtractionOnly,
+                                onStep1ExtractionChange = viewModel::updateStep1Extraction,
+                                onStartDraftingClick = viewModel::proceedToStep2Drafting,
+                                onDiscussWithCompanionClick = viewModel::openCompanionWithActiveCase,
+                                isRecordingAudio = isRecordingAudio,
+                                recordingDurationSec = recordingDurationSec,
+                                isTranscribingAudio = isTranscribingAudio,
+                                onStartVoiceRecording = viewModel::startVoiceRecording,
+                                onStopVoiceRecording = viewModel::stopVoiceRecordingAndProcess,
+                                onPickAudioToTranscribe = viewModel::transcribeSelectedAudioUri,
                                 onGradeSelect = viewModel::updateDraftGrade,
                                 onSaveToArchive = viewModel::saveCurrentDraftToArchive,
                                 onExportPdf = {
@@ -396,11 +437,58 @@ fun JudicialAssistantApp(
                             )
                         }
 
+                        NavTab.COMPANION_CHAT -> {
+                            CompanionChatScreen(
+                                messages = companionMessages,
+                                streamingReply = companionStreamingText,
+                                isThinking = isCompanionThinking,
+                                errorMessage = companionError,
+                                attachActiveCase = settings.attachCaseToCompanion,
+                                googleSearchEnabled = settings.googleSearchEnabled,
+                                attachedDocs = companionAttachedDocs,
+                                voiceAutoReplyEnabled = settings.voiceAutoReplyEnabled,
+                                isRecordingAudio = isRecordingAudio,
+                                recordingDurationSec = recordingDurationSec,
+                                recordingTarget = recordingTarget,
+                                isTranscribingAudio = isTranscribingAudio,
+                                transcribedDraftPreview = transcribedDraftPreview,
+                                isSynthesizingSpeech = isSynthesizingSpeech,
+                                isPlayingSpeech = isPlayingSpeech,
+                                speakingMsgTimestamp = speakingMsgTimestamp,
+                                liveSessionState = liveSessionState,
+                                liveInputTranscript = liveInputTranscript,
+                                liveOutputTranscript = liveOutputTranscript,
+                                activeCase = workspace,
+                                archiveCount = archivedCases.size,
+                                onSendMessage = { text -> viewModel.sendCompanionMessage(text) },
+                                onToggleAttachCase = viewModel::toggleAttachCaseToCompanion,
+                                onToggleGoogleSearch = viewModel::toggleGoogleSearchGrounding,
+                                onAttachDocs = viewModel::attachCompanionDocuments,
+                                onRemoveAttachedDoc = viewModel::removeCompanionDocument,
+                                onToggleVoiceAutoReply = viewModel::toggleVoiceAutoReply,
+                                onStartRecording = viewModel::startVoiceRecording,
+                                onStopRecording = viewModel::stopVoiceRecordingAndProcess,
+                                onCancelRecording = viewModel::cancelVoiceRecording,
+                                onPickAudioFile = viewModel::transcribeSelectedAudioUri,
+                                onClearTranscriptPreview = viewModel::clearTranscribedDraftPreview,
+                                onSpeakMessage = viewModel::speakCompanionText,
+                                onStopPlayback = viewModel::stopVoicePlayback,
+                                onStartLiveSession = viewModel::startLiveJudicialSession,
+                                onStopLiveSession = viewModel::stopLiveJudicialSession,
+                                onClearChat = viewModel::clearCompanionChat,
+                                onApplyInsightToDirection = viewModel::applyInsightToJudgeDirection,
+                                onNotify = viewModel::showToast
+                            )
+                        }
+
                         NavTab.ARCHIVES -> {
                             ArchivesScreen(
                                 archivedCases = archivedCases,
                                 isImporting = isImporting,
                                 importStatus = importStatus,
+                                isSmartSearching = isSmartSearchingArchives,
+                                semanticMatches = semanticMatches,
+                                semanticSearchActive = semanticSearchActive,
                                 archiveLockEnabled = settings.archiveLockEnabled,
                                 isArchiveUnlocked = isArchiveUnlocked,
                                 hasPasscodeConfigured = settings.passcodeHash.isNotBlank(),
@@ -410,6 +498,9 @@ fun JudicialAssistantApp(
                                 onLockArchiveNow = viewModel::lockArchiveNow,
                                 onImportFiles = viewModel::importArchiveFiles,
                                 onAddPastedCase = viewModel::addPastedArchiveCase,
+                                onRunSemanticSearch = viewModel::runSemanticArchiveSearch,
+                                onMatchWithActiveCase = viewModel::matchArchivesWithActiveCase,
+                                onClearSemanticSearch = viewModel::clearSemanticSearch,
                                 onToggleStyleReference = viewModel::toggleArchiveStyleReference,
                                 onDeleteArchiveItem = viewModel::deleteArchiveItem,
                                 onLoadIntoWorkspace = viewModel::loadArchiveIntoWorkspace,
@@ -429,6 +520,7 @@ fun JudicialAssistantApp(
                         activeTab = activeTab,
                         archiveCount = archivedCases.size,
                         archiveLockEnabled = settings.archiveLockEnabled,
+                        companionMessageCount = companionMessages.size,
                         onSelectTab = { tab ->
                             viewModel.selectTab(tab)
                             scope.launch { scrollState.animateScrollTo(0) }

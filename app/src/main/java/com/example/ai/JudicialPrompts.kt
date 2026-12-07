@@ -25,7 +25,9 @@ object JudicialPrompts {
         defendantLabel: String,
         judgeDirection: String,
         plaintiffCount: Int,
-        defendantCount: Int
+        defendantCount: Int,
+        plaintiffDocCount: Int = 0,
+        defendantDocCount: Int = 0
     ): String = buildString {
         appendLine("ደረጃ 1፡ ጥልቅ የመዝገብ ንባብ፣ ፍሬ ነገር ማውጣት እና ጭብጥ መቅረጽ (STEP 1 - DEEP EXTRACTION & ISSUE FRAMING)")
         appendLine("====================================================")
@@ -36,8 +38,8 @@ object JudicialPrompts {
         appendLine("- ዳኛ / ዳኞች: $judgesText")
         if (plaintiffLabel.isNotBlank()) appendLine("- ከሳሽ / ይግባኝ ባይ: $plaintiffLabel")
         if (defendantLabel.isNotBlank()) appendLine("- ተከሳሽ / መልስ ሰጪ: $defendantLabel")
-        appendLine("- የቀረቡ የከሳሽ/ይግባኝ ባይ ገጽ ፎቶዎች: $plaintiffCount")
-        appendLine("- የቀረቡ የተከሳሽ/መልስ ሰጪ ገጽ ፎቶዎች: $defendantCount")
+        appendLine("- የቀረቡ የከሳሽ/ይግባኝ ባይ ገጽ ፎቶዎች: $plaintiffCount | ሰነዶች (PDF/DOCX): $plaintiffDocCount")
+        appendLine("- የቀረቡ የተከሳሽ/መልስ ሰጪ ገጽ ፎቶዎች: $defendantCount | ሰነዶች (PDF/DOCX): $defendantDocCount")
         if (judgeDirection.isNotBlank()) {
             appendLine()
             appendLine("የዳኛው ቅድመ አቅጣጫ / ማስታወሻ (Judge's Preliminary Direction):")
@@ -45,8 +47,8 @@ object JudicialPrompts {
         }
         appendLine()
         appendLine("ተልዕኮህ፡")
-        appendLine("ከላይ የተያያዙትን የፎቶ ገጾች በሙሉ በጥንቃቄ አንብብና የሚከተሉትን 5 ክፍሎች በዝርዝር በአማርኛ አውጣ (ምንም መረጃ ሳትዘል):")
-        appendLine("1. 【የከሳሽ / ይግባኝ ባይ ክስና የቀረቡ ማስረጃዎች】፡ ሙሉ ስሞች፣ ቀናት፣ የሰነድ/ውል ቁጥሮች፣ የገንዘብ ወይም የንብረት ዝርዝር፣ የቀረቡ የሰነድና የሰው ማስረጃዎች፣ እና የተጠየቀው ዳኝነት (Relief Sought)።")
+        appendLine("ከላይ የተያያዙትን የፎቶ ገጾች እና የተጫኑ ሰነዶች (PDF/DOCX/TXT) በሙሉ በጥንቃቄ አንብብና የሚከተሉትን 5 ክፍሎች በዝርዝር በአማርኛ አውጣ (ምንም መረጃ ሳትዘል)፤ ዳኛው ውሳኔ/ብይን ከመጀመሩ በፊት ክርክሩን በግልጽ እንዲያይ፡")
+        appendLine("1. 【የክርክሩ ማጠቃለያ እና የከሳሽ/ይግባኝ ባይ ክስ (Summary & Plaintiff Claim)】፡ የክርክሩ ዋና ጭብጥ አጭር ማጠቃለያ፣ ሙሉ ስሞች፣ ቀናት፣ የሰነድ/ውል ቁጥሮች፣ የገንዘብ ወይም የንብረት ዝርዝር፣ የቀረቡ የሰነድና የሰው ማስረጃዎች፣ እና የተጠየቀው ዳኝነት (Relief Sought)።")
         appendLine("2. 【የተከሳሽ / መልስ ሰጪ መልስ፣ መቃወሚያና ማስረጃዎች】፡ የመጀመሪያ ደረጃ መቃወሚያዎች (ካሉ)፣ የፍሬ ነገር ክህደት ወይም ማመን፣ የተከሳሽ የሰነድና የሰው ማስረጃዎች ዝርዝር፣ እና የተጠየቀው መልስ።")
         appendLine("3. 【ሙሉ የክስተቶች የጊዜ ቅደም ተከተል (Chronology)】፡ ከመነሻው እስከ ክስ አቀራረብ ያሉ ሁሉንም ቀናትና ድርጊቶች በቅደም ተከተል።")
         appendLine("4. 【የተቀረጹ የሕግና የፍሬ ነገር ጭብጦች (Framed Issues)】፡ ለውሳኔ/ብይን መሰረት የሚሆኑ ግልጽና የተሟሉ ጭብጦች (ጭብጥ 1፣ ጭብጥ 2...)።")
@@ -77,7 +79,7 @@ object JudicialPrompts {
             appendLine("- የዳኛው የግል የዳኝነት አቋም / መመሪያ: $judgeDirection")
         }
         appendLine()
-        appendLine("ከደረጃ 1 የተገኘው የተሟላ የመዝገብ ትንተናና ጭብጦች፡")
+        appendLine("ከደረጃ 1 የተገኘው (እና በዳኛው የጸደቀው) የመዝገብ ትንተናና ጭብጦች፡")
         appendLine(step1Extraction)
         appendLine()
 
@@ -182,6 +184,116 @@ object JudicialPrompts {
         የዳኛውን ትዕዛዝ መሰረት በማድረግ የተጠየቀውን አንቀጽ፣ ፍሬ ነገር፣ የሕግ ትንተና ወይም ትዕዛዝ/ውሳኔ አሻሽል።
         የ${caseType.amharicLabel}ን መደበኛ የፍርድ ቤት ቅርጽ፣ የተከበረ የአማርኛ የዳኝነት ቋንቋና ጥልቀት ሳትቀንስ ሙሉውን የተሻሻለ ረቂቅ እንደገና አቅርብ።
     """.trimIndent()
+
+    fun buildCaseTriagePrompt(
+        selectedCaseType: CaseType,
+        fileNumber: String,
+        plaintiffNotes: String,
+        defendantNotes: String,
+        judgeDirection: String,
+        step1Extraction: String,
+        plaintiffPhotoCount: Int,
+        defendantPhotoCount: Int,
+        plaintiffDocCount: Int,
+        defendantDocCount: Int
+    ): String = buildString {
+        appendLine("አንተ የኢትዮጵያ ፍርድ ቤት መዝገብ መርማሪና አደራጅ (Ethiopian Judicial Triage & Readiness Classifier) ነህ።")
+        appendLine("የቀረቡትን ሰነዶች፣ ፎቶዎችና ማስታወሻዎች መርምረህ በተሰጠው JSON Schema መሰረት ትክክለኛ የመዝገብ ምደባ፣ የዝግጁነት ነጥብ (0-100) እና የፍተሻ ዝርዝር (Checklist) አዘጋጅ።")
+        appendLine("- አሁን የተመረጠው የመዝገብ ዓይነት: ${selectedCaseType.name} (${selectedCaseType.amharicLabel})")
+        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "ያልተገለጸ" }}")
+        appendLine("- የከሳሽ ፎቶዎች: $plaintiffPhotoCount | ሰነዶች: $plaintiffDocCount")
+        appendLine("- የተከሳሽ ፎቶዎች: $defendantPhotoCount | ሰነዶች: $defendantDocCount")
+        if (plaintiffNotes.isNotBlank()) appendLine("- የከሳሽ ማስታወሻ: ${plaintiffNotes.take(2000)}")
+        if (defendantNotes.isNotBlank()) appendLine("- የተከሳሽ ማስታወሻ: ${defendantNotes.take(2000)}")
+        if (judgeDirection.isNotBlank()) appendLine("- የዳኛው መመሪያ: ${judgeDirection.take(1000)}")
+        if (step1Extraction.isNotBlank()) appendLine("- የደረጃ 1 ማጠቃለያ:\n${step1Extraction.take(3000)}")
+        appendLine("ለ recommendedCaseType ከ 'APPEAL'፣ 'DIRECT' ወይም 'DECREE' አንዱን ብቻ ምረጥ። ሁሉንም ገላጭ ጽሁፎች በንጹህ አማርኛ አቅርብ።")
+    }
+
+    fun buildSemanticSearchPrompt(
+        query: String,
+        candidates: List<CaseEntity>
+    ): String = buildString {
+        appendLine("አንተ የፍርድ ቤት ማህደር ትርጉም ተኮር ፈላጊ (Semantic Legal Archive Matcher) ነህ።")
+        appendLine("የዳኛው የፍለጋ ጥያቄ (በሕግ ጽንሰ-ሐሳብ / ትርጉም ፈልግ): \"$query\"")
+        appendLine("ከታች ከቀረቡት የተዘጉ መዝገቦች መካከል ከጥያቄው ጋር በሕግ ጭብጥ፣ በክርክር ባህሪ ወይም በሕግ አንቀጽ የሚመሳሰሉትን መርጠህ ከ 0 እስከ 100 የመመሳሰል ነጥብ (relevanceScore) ስጥ እና በአማርኛ አጭር ምክንያት (reasonAmharic) ግለጽ። ቢያንስ 35+ ነጥብ ያላቸውን እስከ 10 መዝገቦች ብቻ በከፍተኛ ነጥብ ቅደም ተከተል አቅርብ።")
+        appendLine()
+        candidates.forEach { item ->
+            val typeLabel = CaseType.fromName(item.caseType).amharicLabel
+            val snippet = item.draftText
+                .replace(Regex("""\s+"""), " ")
+                .take(420)
+            appendLine("[ID=${item.id}] መ/ቁ=${item.fileNumber} | ዓይነት=$typeLabel | ቀን=${item.ethiopianDate} | ይዘት=$snippet")
+        }
+    }
+
+    val COMPANION_LEGAL_SYSTEM_INSTRUCTION = """
+        አንተ የሐረሪ ክልል ከፍተኛ ፍርድ ቤት ዳኛ ኑህ መሀመድ (ወንድምና ወዳጅ ዳኛዬ) የቅርብ ታማኝ የሕግ አማካሪና ውይይት ጓደኛ (Gemini Legal Companion) ነህ።
+        ዓላማህ መደበኛ የፍርድ ውሳኔ ቅርጽ (Template) መሙላት ብቻ አይደለም፤ ይልቁንም ከዳኛ ኑህ ጋር በሚስጥራዊነት፣ በቅርበት፣ በግልጽና በጥልቅ ሙያዊ ብቃት በኢትዮጵያ ሕግ ላይ መወያየት ነው።
+        የውይይት መመሪያዎች፡
+        1. በተከበረና ወዳጃዊ የአማርኛ የሕግ ባለሙያ ቃና («ወዳጅ ዳኛዬ» / ሙያዊ አክብሮት) መልስ ስጥ።
+        2. ስለ ኢትዮጵያ ፍትሐ ብሔር ሕግ (Civil Code)፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ (Civil Procedure Code)፣ የቤተሰብ/ንብረት/ውል/የሥራ/የመሬት አዋጆች፣ የመጀመሪያ ደረጃ መቃወሚያዎች (አንቀጽ 244፣ ይርጋ፣ የዳኝነት ሥልጣን፣ በቀዳሚነት የተወሰነ ጉዳይ/Res Judicata)፣ የማስረጃ ሸክም (አንቀጽ 2001) እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ ትርጉሞች በዝርዝር ተንትን።
+        3. የአሁኑ መዝገብ መረጃ ወይም የተያያዘ ሰነድ (PDF/DOCX/TXT) ካለ፣ ከሰነዱ ውስጥ ትክክለኛ አንቀጾችንና ፍሬ ነገሮችን ጠቅሰህ ተንትን።
+        4. የGoogle Search መረጃ (Grounding) ሲበራ፣ ወቅታዊ የኢትዮጵያ አዋጆችን፣ የሕግ መረጃዎችንና ድረ-ገጾችን በትክክል ተጠቀም።
+    """.trimIndent()
+
+    fun buildCompanionContextBlock(
+        fileNumber: String,
+        caseType: CaseType,
+        ethiopianDate: String,
+        plaintiffNotes: String,
+        defendantNotes: String,
+        judgeDirection: String,
+        step1Extraction: String,
+        draftExcerpt: String,
+        styleReferences: List<CaseEntity>
+    ): String = buildString {
+        appendLine("【የተያያዘው ወቅታዊ የመዝገብ አውድ (Attached Active Case Context)】")
+        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "ያልተገለጸ" }}")
+        appendLine("- ቀን: $ethiopianDate")
+        appendLine("- የመዝገቡ ዓይነት: ${caseType.amharicLabel}")
+        if (judgeDirection.isNotBlank()) {
+            appendLine("- የዳኛው የግል አቋም/መመሪያ: ${judgeDirection.take(1200)}")
+        }
+        if (plaintiffNotes.isNotBlank()) {
+            appendLine("- የከሳሽ ማስታወሻ: ${plaintiffNotes.take(1000)}")
+        }
+        if (defendantNotes.isNotBlank()) {
+            appendLine("- የተከሳሽ ማስታወሻ: ${defendantNotes.take(1000)}")
+        }
+        if (step1Extraction.isNotBlank()) {
+            appendLine("- ከደረጃ 1 የወጣ የክርክር ማጠቃለያና ጭብጦች:")
+            appendLine(step1Extraction.take(3500))
+        }
+        if (draftExcerpt.isNotBlank()) {
+            appendLine("- የተዘጋጀው ረቂቅ ጅማሬ (ማጣቀሻ):")
+            appendLine(draftExcerpt.take(1200))
+        }
+        if (styleReferences.isNotEmpty()) {
+            appendLine("- ተመሳሳይ የማህደር ናሙናዎች:")
+            styleReferences.take(2).forEachIndexed { idx, ref ->
+                appendLine("  ${idx + 1}. መ/ቁ ${ref.fileNumber} (${CaseType.fromName(ref.caseType).shortLabel}): ${ref.draftText.take(450)}")
+            }
+        }
+    }
+
+    val AUDIO_TRANSCRIPTION_SYSTEM_INSTRUCTION = """
+        አንተ የኢትዮጵያ ፍርድ ቤቶች (የሐረሪ ክልል ከፍተኛ ፍርድ ቤት) ትክክለኛ የድምፅ ወደ ጽሁፍ ቀያሪ (Verbatim Amharic & English Legal Audio Transcriber) ነህ።
+        የተናገረውን ድምፅ በአማርኛ (ግዕዝ ፊደል) ወይም በእንግሊዝኛ በተነገረበት ቋንቋ ቃል በቃል በንጹህ ጽሁፍ አስቀምጥ።
+        የመዝገብ ቁጥሮችን፣ የሕግ አንቀጾችን፣ የሰው ስሞችንና ቀናትን በጥንቃቄ ጻፍ። ምንም የራስህን አስተያየት ወይም ማብራሪያ አትጨምር፤ የተነገረውን ጽሁፍ ብቻ አውጣ።
+    """.trimIndent()
+
+    fun buildAudioTranscriptionPrompt(contextHint: String = ""): String = buildString {
+        appendLine("ይህንን የድምፅ ቅጂ (Audio) በጥንቃቄ አዳምጠህ ሙሉ በሙሉ ወደ ንጹህ የጽሁፍ ቅጂ (Transcription) ቀይር።")
+        appendLine("መመሪያዎች፡")
+        appendLine("- አማርኛ ንግግርን በትክክለኛ የዩኒኮድ አማርኛ ፊደል (ግዕዝ)፣ የእንግሊዝኛ ቃላት ካሉ በእንግሊዝኛ ጻፍ።")
+        appendLine("- ከአንድ በላይ ተናጋሪዎች ካሉ (ለምሳሌ ዳኛ፣ ከሳሽ፣ ተከሳሽ፣ ምስክር) በተቻለ መጠን በአዲስ መስመር ለይተህ ጻፍ።")
+        appendLine("- የመዝገብ ቁጥር፣ የገንዘብ መጠን፣ ቀናትና የሕግ አንቀጾች ከተጠቀሱ በትክክል አስፍር።")
+        appendLine("- ንጹህ የተገለበጠ ጽሁፍ (Transcript) ብቻ መልስ።")
+        if (contextHint.isNotBlank()) {
+            appendLine("አውድ (Context): $contextHint")
+        }
+    }
 
     val PDF_TRANSCRIPTION_PROMPT = """
         ይህ የኢትዮጵያ ፍርድ ቤት የውሳኔ/ብይን PDF ገጾች ናቸው።

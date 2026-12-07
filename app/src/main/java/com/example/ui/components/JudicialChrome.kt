@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -77,6 +79,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -600,78 +603,144 @@ fun DualNavigationMenuRow(
     activeTab: NavTab,
     archiveCount: Int,
     archiveLockEnabled: Boolean,
+    companionMessageCount: Int = 0,
     onSelectTab: (NavTab) -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        val isWorkspace = activeTab == NavTab.WORKSPACE
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (isWorkspace) JudicialGoldTint else MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                width = if (isWorkspace) 1.5.dp else 1.dp,
-                color = if (isWorkspace) JudicialGold else MaterialTheme.colorScheme.outline
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable { onSelectTab(NavTab.WORKSPACE) }
-                .testTag("nav_tab_workspace")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Gavel,
-                    contentDescription = "መዝገብ እና ውይይት",
-                    tint = if (isWorkspace) JudicialGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column {
-                    Text(
-                        text = "መዝገብ እና ውይይት",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (isWorkspace) JudicialGold else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Workspace & Gemini",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val isWide = maxWidth >= 540.dp
 
-        val isArchives = activeTab == NavTab.ARCHIVES
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (isArchives) EmeraldTealTint else MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                width = if (isArchives) 1.5.dp else 1.dp,
-                color = if (isArchives) EmeraldTeal else MaterialTheme.colorScheme.outline
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(16.dp))
-                .clickable { onSelectTab(NavTab.ARCHIVES) }
-                .testTag("nav_tab_archives")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            NavMenuCard(
+                title = if (isWide) "መዝገብ እና ረቂቅ" else "መዝገብ/ረቂቅ",
+                subtitle = if (isWide) "Workspace" else "ረቂቅ ዝግጅት",
+                icon = Icons.Default.Gavel,
+                selected = activeTab == NavTab.WORKSPACE,
+                accentColor = JudicialGold,
+                selectedContainer = JudicialGoldTint,
+                compactMode = !isWide,
+                trailingLock = false,
+                testTag = "nav_tab_workspace",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectTab(NavTab.WORKSPACE) }
+            )
+
+            NavMenuCard(
+                title = "ወዳጄ Gemini",
+                subtitle = if (companionMessageCount > 0) {
+                    "$companionMessageCount የሕግ ውይይት"
+                } else {
+                    "የሕግና ድምፅ ውይይት"
+                },
+                icon = Icons.Default.Forum,
+                selected = activeTab == NavTab.COMPANION_CHAT,
+                accentColor = DefendantBlue,
+                selectedContainer = DefendantBlue.copy(alpha = 0.16f),
+                compactMode = !isWide,
+                trailingLock = false,
+                testTag = "nav_tab_companion_chat",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectTab(NavTab.COMPANION_CHAT) }
+            )
+
+            NavMenuCard(
+                title = if (isWide) "ማህደር (Archives)" else "ማህደር",
+                subtitle = "$archiveCount መዝገቦች",
+                icon = Icons.Default.Archive,
+                selected = activeTab == NavTab.ARCHIVES,
+                accentColor = EmeraldTeal,
+                selectedContainer = EmeraldTealTint,
+                compactMode = !isWide,
+                trailingLock = archiveLockEnabled,
+                testTag = "nav_tab_archives",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectTab(NavTab.ARCHIVES) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun NavMenuCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    accentColor: Color,
+    selectedContainer: Color,
+    compactMode: Boolean,
+    trailingLock: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) selectedContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) accentColor else MaterialTheme.colorScheme.outline
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        if (compactMode) {
+            Column(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    if (trailingLock) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Archive በባዮሜትሪክ የተጠበቀ",
+                            tint = JudicialGold,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Archive,
-                    contentDescription = "ማህደር (Archives)",
-                    tint = if (isArchives) EmeraldTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -680,13 +749,13 @@ fun DualNavigationMenuRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "ማህደር (Archives)",
+                            text = title,
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (isArchives) EmeraldTeal else MaterialTheme.colorScheme.onSurface,
+                            color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (archiveLockEnabled) {
+                        if (trailingLock) {
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = "Archive በባዮሜትሪክ የተጠበቀ",
@@ -696,10 +765,11 @@ fun DualNavigationMenuRow(
                         }
                     }
                     Text(
-                        text = "$archiveCount የተዘጉ መዝገቦች",
+                        text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

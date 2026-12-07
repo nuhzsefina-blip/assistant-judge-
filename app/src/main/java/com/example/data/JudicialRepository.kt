@@ -57,6 +57,23 @@ class JudicialRepository(private val caseDao: CaseDao) {
                         put("role", msg.role)
                         put("content", msg.content)
                         put("timestamp", msg.timestamp)
+                        if (msg.attachmentLabel.isNotBlank()) {
+                            put("attachmentLabel", msg.attachmentLabel)
+                        }
+                        if (msg.searchSuggestionHtml.isNotBlank()) {
+                            put("searchSuggestionHtml", msg.searchSuggestionHtml)
+                        }
+                        if (msg.sources.isNotEmpty()) {
+                            val srcArray = JSONArray()
+                            msg.sources.forEach { src ->
+                                srcArray.put(
+                                    JSONObject()
+                                        .put("title", src.title)
+                                        .put("uri", src.uri)
+                                )
+                            }
+                            put("sources", srcArray)
+                        }
                     }
                 )
             }
@@ -69,10 +86,26 @@ class JudicialRepository(private val caseDao: CaseDao) {
                 val array = JSONArray(json)
                 (0 until array.length()).mapNotNull { idx ->
                     val obj = array.optJSONObject(idx) ?: return@mapNotNull null
+                    val srcJson = obj.optJSONArray("sources")
+                    val sources = if (srcJson != null) {
+                        (0 until srcJson.length()).mapNotNull { sIdx ->
+                            val sObj = srcJson.optJSONObject(sIdx) ?: return@mapNotNull null
+                            val uri = sObj.optString("uri", "")
+                            if (uri.isBlank()) null else GroundedSource(
+                                title = sObj.optString("title", "ምንጭ").ifBlank { "ምንጭ" },
+                                uri = uri
+                            )
+                        }
+                    } else {
+                        emptyList()
+                    }
                     RefinementMessage(
                         role = obj.optString("role", "user"),
                         content = obj.optString("content", ""),
-                        timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                        sources = sources,
+                        searchSuggestionHtml = obj.optString("searchSuggestionHtml", ""),
+                        attachmentLabel = obj.optString("attachmentLabel", "")
                     )
                 }
             } catch (_: Exception) {

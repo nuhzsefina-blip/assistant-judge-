@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.example.data.AttachedDocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -34,6 +35,90 @@ sealed class ImportedDocumentResult {
 
 object DocumentImporter {
     private const val MAX_PDF_PAGES = 10
+    private const val MAX_INLINE_PDF_BYTES = 18 * 1024 * 1024L
+
+    suspend fun prepareDocumentForAi(
+        context: Context,
+        uri: Uri
+    ): Result<AttachedDocumentFile> = withContext(Dispatchers.IO) {
+        runCatching {
+            val fileName = resolveFileName(context, uri)
+            val lower = fileName.lowercase()
+            val mimeType = context.contentResolver.getType(uri).orEmpty().lowercase()
+
+            when {
+                lower.endsWith(".pdf") || mimeType == "application/pdf" -> {
+                    val docsDir = File(context.filesDir, "attached_docs").apply { mkdirs() }
+                    val docId = UUID.randomUUID().toString()
+                    val destFile = File(docsDir, "$docId.pdf")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(destFile).use { output -> input.copyTo(output) }
+                    } ?: error("የPDF ፋይሉን መክፈት አልተቻለም ($fileName)")
+
+                    val size = destFile.length()
+                    if (size <= 0L) {
+                        destFile.delete()
+                        error("የPDF ፋይሉ ባዶ ነው ($fileName)")
+                    }
+                    if (size > MAX_INLINE_PDF_BYTES) {
+                        destFile.delete()
+                        error("PDF ($fileName) ከ18MB በላይ ነው፤ እባክዎ አነስተኛ ፋይል ይምረጡ።")
+                    }
+
+                    val pageCount = runCatching {
+                        ParcelFileDescriptor.open(destFile, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                            PdfRenderer(fd).use { it.pageCount }
+                        }
+                    }.getOrDefault(0)
+
+                    AttachedDocumentFile(
+                        id = docId,
+                        fileName = fileName,
+                        mimeType = "application/pdf",
+                        localCachePath = destFile.absolutePath,
+                        pageCountEstimate = pageCount,
+                        sizeBytes = size
+                    )
+                }
+
+                lower.endsWith(".docx") || mimeType.contains("wordprocessingml") -> {
+                    val text = extractDocxText(context, uri)
+                    require(text.isNotBlank()) { "የDOCX ሰነዱ ጽሁፍ አልተገኘበትም ($fileName)" }
+                    AttachedDocumentFile(
+                        id = UUID.randomUUID().toString(),
+                        fileName = fileName,
+                        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        extractedText = text.take(45_000),
+                        sizeBytes = text.toByteArray().size.toLong()
+                    )
+                }
+
+                else -> {
+                    val text = context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)
+                        ?.use { it.readText() }
+                        ?.trim()
+                        .orEmpty()
+                    require(text.isNotBlank()) {
+                        "ፋይሉን ($fileName) ማንበብ አልተቻለም። PDF፣ DOCX ወይም TXT ይምረጡ።"
+                    }
+                    AttachedDocumentFile(
+                        id = UUID.randomUUID().toString(),
+                        fileName = fileName,
+                        mimeType = "text/plain",
+                        extractedText = text.take(45_000),
+                        sizeBytes = text.toByteArray().size.toLong()
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteCachedDocument(doc: AttachedDocumentFile) {
+        if (doc.localCachePath.isNotBlank()) {
+            runCatching { File(doc.localCachePath).delete() }
+        }
+    }
 
     suspend fun extractFromUri(context: Context, uri: Uri): ImportedDocumentResult =
         withContext(Dispatchers.IO) {

@@ -29,16 +29,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -66,9 +69,12 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.CaseEntity
 import com.example.data.CaseType
 import com.example.data.DraftGrade
+import com.example.data.SemanticArchiveMatch
 import com.example.ui.theme.ChamberInputBg
 import com.example.ui.theme.ChamberMidnight
 import com.example.ui.theme.CoralDanger
+import com.example.ui.theme.DefendantBlue
+import com.example.ui.theme.DefendantBlueTint
 import com.example.ui.theme.EmeraldTeal
 import com.example.ui.theme.EmeraldTealTint
 import com.example.ui.theme.JudicialGold
@@ -80,6 +86,9 @@ fun ArchivesScreen(
     archivedCases: List<CaseEntity>,
     isImporting: Boolean,
     importStatus: String?,
+    isSmartSearching: Boolean,
+    semanticMatches: Map<String, SemanticArchiveMatch>,
+    semanticSearchActive: Boolean,
     archiveLockEnabled: Boolean,
     isArchiveUnlocked: Boolean,
     hasPasscodeConfigured: Boolean,
@@ -89,6 +98,9 @@ fun ArchivesScreen(
     onLockArchiveNow: () -> Unit,
     onImportFiles: (List<Uri>, CaseType) -> Unit,
     onAddPastedCase: (String, String, String, CaseType, String, Boolean) -> Unit,
+    onRunSemanticSearch: (String) -> Unit,
+    onMatchWithActiveCase: () -> Unit,
+    onClearSemanticSearch: () -> Unit,
     onToggleStyleReference: (CaseEntity) -> Unit,
     onDeleteArchiveItem: (String) -> Unit,
     onLoadIntoWorkspace: (CaseEntity) -> Unit,
@@ -122,15 +134,24 @@ fun ArchivesScreen(
         archivedCases.count { it.isStyleReference || it.grade == DraftGrade.EXCELLENT.name }
     }
 
-    val filteredCases = remember(archivedCases, searchQuery, filterType) {
-        archivedCases.filter { item ->
+    val filteredCases = remember(archivedCases, searchQuery, filterType, semanticSearchActive, semanticMatches) {
+        val base = archivedCases.filter { item ->
             val matchesFilter = filterType == null || item.caseType == filterType?.name
-            val q = searchQuery.trim().lowercase()
-            val matchesQuery = q.isBlank() ||
-                item.fileNumber.lowercase().contains(q) ||
-                item.judgesText.lowercase().contains(q) ||
-                item.draftText.lowercase().contains(q)
-            matchesFilter && matchesQuery
+            if (semanticSearchActive) {
+                matchesFilter && semanticMatches.containsKey(item.id)
+            } else {
+                val q = searchQuery.trim().lowercase()
+                val matchesQuery = q.isBlank() ||
+                    item.fileNumber.lowercase().contains(q) ||
+                    item.judgesText.lowercase().contains(q) ||
+                    item.draftText.lowercase().contains(q)
+                matchesFilter && matchesQuery
+            }
+        }
+        if (semanticSearchActive) {
+            base.sortedByDescending { semanticMatches[it.id]?.relevanceScore ?: 0 }
+        } else {
+            base
         }
     }
 
@@ -160,6 +181,9 @@ fun ArchivesScreen(
                         filterType = filterType,
                         isImporting = isImporting,
                         importStatus = importStatus,
+                        isSmartSearching = isSmartSearching,
+                        semanticMatches = semanticMatches,
+                        semanticSearchActive = semanticSearchActive,
                         archiveLockEnabled = archiveLockEnabled,
                         selectedCaseId = activeDetail?.id,
                         onLockArchiveNow = onLockArchiveNow,
@@ -174,7 +198,16 @@ fun ArchivesScreen(
                             )
                         },
                         onOpenPasteDialog = { showPasteDialog = true },
-                        onSearchQueryChange = { searchQuery = it },
+                        onSearchQueryChange = {
+                            searchQuery = it
+                            if (semanticSearchActive) onClearSemanticSearch()
+                        },
+                        onRunSmartSearch = { onRunSemanticSearch(searchQuery) },
+                        onMatchActiveCase = onMatchWithActiveCase,
+                        onClearSmartSearch = {
+                            searchQuery = ""
+                            onClearSemanticSearch()
+                        },
                         onFilterTypeSelect = { filterType = it },
                         onSelectCase = { selectedCase = it },
                         onDeleteCase = onDeleteArchiveItem
@@ -182,8 +215,10 @@ fun ArchivesScreen(
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
+                    val detailItem = activeDetail ?: filteredCases.firstOrNull()
                     ArchiveDetailPane(
-                        item = activeDetail ?: filteredCases.firstOrNull(),
+                        item = detailItem,
+                        semanticMatch = detailItem?.let { semanticMatches[it.id] },
                         onToggleStyleReference = onToggleStyleReference,
                         onLoadIntoWorkspace = onLoadIntoWorkspace,
                         onExportPdf = onExportPdf
@@ -204,6 +239,9 @@ fun ArchivesScreen(
                     filterType = filterType,
                     isImporting = isImporting,
                     importStatus = importStatus,
+                    isSmartSearching = isSmartSearching,
+                    semanticMatches = semanticMatches,
+                    semanticSearchActive = semanticSearchActive,
                     archiveLockEnabled = archiveLockEnabled,
                     selectedCaseId = activeDetail?.id,
                     onLockArchiveNow = onLockArchiveNow,
@@ -218,7 +256,16 @@ fun ArchivesScreen(
                         )
                     },
                     onOpenPasteDialog = { showPasteDialog = true },
-                    onSearchQueryChange = { searchQuery = it },
+                    onSearchQueryChange = {
+                        searchQuery = it
+                        if (semanticSearchActive) onClearSemanticSearch()
+                    },
+                    onRunSmartSearch = { onRunSemanticSearch(searchQuery) },
+                    onMatchActiveCase = onMatchWithActiveCase,
+                    onClearSmartSearch = {
+                        searchQuery = ""
+                        onClearSemanticSearch()
+                    },
                     onFilterTypeSelect = { filterType = it },
                     onSelectCase = { selectedCase = it },
                     onDeleteCase = onDeleteArchiveItem
@@ -255,6 +302,7 @@ fun ArchivesScreen(
                             }
                             ArchiveDetailPane(
                                 item = activeDetail,
+                                semanticMatch = semanticMatches[activeDetail.id],
                                 onToggleStyleReference = onToggleStyleReference,
                                 onLoadIntoWorkspace = {
                                     selectedCase = null
@@ -289,6 +337,9 @@ private fun ArchivesListPane(
     filterType: CaseType?,
     isImporting: Boolean,
     importStatus: String?,
+    isSmartSearching: Boolean,
+    semanticMatches: Map<String, SemanticArchiveMatch>,
+    semanticSearchActive: Boolean,
     archiveLockEnabled: Boolean,
     selectedCaseId: String?,
     onLockArchiveNow: () -> Unit,
@@ -296,6 +347,9 @@ private fun ArchivesListPane(
     onLaunchMultiFilePicker: () -> Unit,
     onOpenPasteDialog: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onRunSmartSearch: () -> Unit,
+    onMatchActiveCase: () -> Unit,
+    onClearSmartSearch: () -> Unit,
     onFilterTypeSelect: (CaseType?) -> Unit,
     onSelectCase: (CaseEntity) -> Unit,
     onDeleteCase: (String) -> Unit
@@ -483,11 +537,11 @@ private fun ArchivesListPane(
         }
     }
 
-    // 3. Search & Case Type Filter Row
+    // 3. Search, Semantic Smart Search & Case Type Filter Row
     OutlinedTextField(
         value = searchQuery,
         onValueChange = onSearchQueryChange,
-        placeholder = { Text("በመዝገብ ቁጥር፣ በዳኛ ወይም በይዘት ፈልግ...") },
+        placeholder = { Text("በመዝገብ ቁጥር፣ በዳኛ ወይም በሕግ ሀሳብ ፈልግ...") },
         leadingIcon = {
             Icon(Icons.Default.Search, contentDescription = "ፈልግ", tint = JudicialGold)
         },
@@ -501,6 +555,80 @@ private fun ArchivesListPane(
             .fillMaxWidth()
             .testTag("archive_search_input")
     )
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Button(
+            onClick = onRunSmartSearch,
+            enabled = !isSmartSearching && searchQuery.isNotBlank() && archivedCases.isNotEmpty(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = DefendantBlueTint,
+                contentColor = DefendantBlue
+            ),
+            border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.testTag("archive_smart_search_button")
+        ) {
+            if (isSmartSearching) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(15.dp),
+                    strokeWidth = 2.dp,
+                    color = DefendantBlue
+                )
+            } else {
+                Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("በትርጉም ፈልግ (Smart Search)", style = MaterialTheme.typography.labelMedium)
+        }
+
+        OutlinedButton(
+            onClick = onMatchActiveCase,
+            enabled = !isSmartSearching && archivedCases.isNotEmpty(),
+            border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.testTag("archive_match_active_case_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.CompareArrows,
+                contentDescription = null,
+                tint = EmeraldTeal,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("ከአሁኑ መዝገብ ጋር አዛምድ", color = EmeraldTeal, style = MaterialTheme.typography.labelMedium)
+        }
+
+        if (semanticSearchActive) {
+            OutlinedButton(
+                onClick = onClearSmartSearch,
+                border = BorderStroke(1.dp, CoralDanger.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("archive_clear_smart_search_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    tint = CoralDanger,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("ዝርዝር አጽዳ", color = CoralDanger, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+
+    if (isSmartSearching) {
+        LinearProgressIndicator(
+            color = DefendantBlue,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(3.dp))
+        )
+    }
 
     Row(
         modifier = Modifier
@@ -550,12 +678,20 @@ private fun ArchivesListPane(
                     modifier = Modifier.size(36.dp)
                 )
                 Text(
-                    text = "በማህደር ውስጥ የተቀመጠ መዝገብ የለም",
+                    text = if (semanticSearchActive) {
+                        "ከጥያቄው ጋር ተዛማጅ መዝገብ አልተገኘም"
+                    } else {
+                        "በማህደር ውስጥ የተቀመጠ መዝገብ የለም"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "የቀድሞ ውሳኔዎችን (.txt, .docx, .pdf) ይጫኑ ወይም አዲስ ረቂቅ ወደ ማህደር ያስቀምጡ።",
+                    text = if (semanticSearchActive) {
+                        "«ዝርዝር አጽዳ»ን በመጫን ወደ ሙሉ የማህደር ዝርዝር መመለስ ይችላሉ።"
+                    } else {
+                        "የቀድሞ ውሳኔዎችን (.txt, .docx, .pdf) ይጫኑ ወይም አዲስ ረቂቅ ወደ ማህደር ያስቀምጡ።"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -565,12 +701,17 @@ private fun ArchivesListPane(
         filteredCases.forEach { item ->
             val type = CaseType.fromName(item.caseType)
             val isSelected = item.id == selectedCaseId
+            val match = if (semanticSearchActive) semanticMatches[item.id] else null
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (isSelected) JudicialGoldTint else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     width = if (isSelected) 1.5.dp else 1.dp,
-                    color = if (isSelected) JudicialGold else MaterialTheme.colorScheme.outline
+                    color = when {
+                        isSelected -> JudicialGold
+                        match != null -> DefendantBlue
+                        else -> MaterialTheme.colorScheme.outline
+                    }
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -581,15 +722,38 @@ private fun ArchivesListPane(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "የመ/ቁ ${item.fileNumber.ifBlank { "---" }} • ${type.amharicLabel}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = JudicialGold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "የመ/ቁ ${item.fileNumber.ifBlank { "---" }} • ${type.amharicLabel}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = JudicialGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (match != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = DefendantBlueTint,
+                                    border = BorderStroke(1.dp, DefendantBlue)
+                                ) {
+                                    Text(
+                                        text = "${match.relevanceScore}% ተዛማጅ",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DefendantBlue,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
                             text = "${item.ethiopianDate} • ዳኞች: ${item.judgesText}",
                             style = MaterialTheme.typography.bodySmall,
@@ -597,8 +761,37 @@ private fun ArchivesListPane(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+
+                        if (match != null) {
+                            Text(
+                                text = match.reasonAmharic,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            if (match.matchedConcepts.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    match.matchedConcepts.forEach { concept ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = EmeraldTealTint,
+                                            border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.45f))
+                                        ) {
+                                            Text(
+                                                text = concept,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = EmeraldTeal,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (item.isStyleReference || item.grade == DraftGrade.EXCELLENT.name) {
-                            Spacer(modifier = Modifier.height(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = EmeraldTealTint,
@@ -653,6 +846,7 @@ private fun FilterChipPill(
 @Composable
 private fun ArchiveDetailPane(
     item: CaseEntity?,
+    semanticMatch: SemanticArchiveMatch?,
     onToggleStyleReference: (CaseEntity) -> Unit,
     onLoadIntoWorkspace: (CaseEntity) -> Unit,
     onExportPdf: (CaseEntity) -> Unit
@@ -699,6 +893,31 @@ private fun ArchiveDetailPane(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (semanticMatch != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = DefendantBlueTint,
+                    border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "🧠 የAI ተዛማጅነት፡ ${semanticMatch.relevanceScore}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DefendantBlue
+                        )
+                        Text(
+                            text = semanticMatch.reasonAmharic,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier

@@ -100,7 +100,8 @@ test("Owner can create, read, list, partial update, and delete valid judicial ca
   await assertSucceeds(
     caseRef.update({
       draftText: "የተሻሻለ የውሳኔ ረቂቅ...",
-      grade: "GOOD",
+      caseType: "DECREE",
+      grade: "BAD",
       styleReference: false,
       localUpdatedAtMs: Date.now(),
       updatedAt: new Date(Date.now() - 500),

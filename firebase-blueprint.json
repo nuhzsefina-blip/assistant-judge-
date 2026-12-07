@@ -19,7 +19,7 @@
         },
         "caseType": {
           "type": "string",
-          "enum": ["APPEAL", "DIRECT", "RULING"],
+          "enum": ["APPEAL", "DIRECT", "DECREE"],
           "description": "Judicial decision category (Appeal, Direct, or Ruling)."
         },
         "judgesText": {
@@ -48,7 +48,7 @@
         },
         "grade": {
           "type": "string",
-          "enum": ["NONE", "LOW", "GOOD", "EXCELLENT"],
+          "enum": ["NONE", "BAD", "GOOD", "EXCELLENT"],
           "description": "Quality rating used for archive style-reference selection."
         },
         "chatHistory": {

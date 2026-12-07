@@ -9,18 +9,28 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.JudicialAiEngine
+import com.example.ai.JudicialPrompts
+import com.example.ai.LiveJudicialSessionController
+import com.example.ai.LiveSessionUiState
 import com.example.data.AiModelOption
+import com.example.data.AttachedDocumentFile
 import com.example.data.CaseEntity
+import com.example.data.CaseTriageResult
 import com.example.data.CaseType
+import com.example.data.CourtLanguage
 import com.example.data.DraftGrade
 import com.example.data.JudicialDatabase
 import com.example.data.JudicialRepository
 import com.example.data.JudicialSettings
+import com.example.data.LiveSessionMode
 import com.example.data.RefinementMessage
+import com.example.data.SemanticArchiveMatch
 import com.example.data.SettingsRepository
 import com.example.data.ThemeMode
 import com.example.sync.DriveAuthOutcome
 import com.example.sync.GoogleDriveSyncService
+import com.example.util.AudioFileReader
+import com.example.util.AudioPlaybackController
 import com.example.util.ConnectivityObserver
 import com.example.util.DocumentImporter
 import com.example.util.EthiopianCalendarHelper
@@ -28,8 +38,11 @@ import com.example.util.ImageProcessor
 import com.example.util.ImportedDocumentResult
 import com.example.util.JudicialNotificationHelper
 import com.example.util.JudicialPdfExporter
+import com.example.util.VoiceRecorderController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,18 +51,30 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 private const val TAG = "JudicialViewModel"
 
 enum class NavTab {
     WORKSPACE,
+    COMPANION_CHAT,
     ARCHIVES
+}
+
+enum class VoiceRecordingTarget {
+    COMPANION_VOICE_CHAT,
+    COMPANION_TRANSCRIBE_ONLY,
+    WORKSPACE_JUDGE_DIRECTION,
+    WORKSPACE_PLAINTIFF_NOTES,
+    WORKSPACE_DEFENDANT_NOTES
 }
 
 sealed interface GenerationStatus {
     data object Idle : GenerationStatus
     data class RunningStep1(val progressLabel: String, val liveText: String = "") : GenerationStatus
+    data object AwaitingApproval : GenerationStatus
     data class RunningStep2(val progressLabel: String, val liveText: String = "") : GenerationStatus
     data class Refining(val progressLabel: String) : GenerationStatus
     data class Error(val message: String) : GenerationStatus
@@ -65,11 +90,14 @@ data class WorkspaceUiState(
     val defendantNotes: String = "",
     val plaintiffImagePaths: List<String> = emptyList(),
     val defendantImagePaths: List<String> = emptyList(),
+    val plaintiffDocs: List<AttachedDocumentFile> = emptyList(),
+    val defendantDocs: List<AttachedDocumentFile> = emptyList(),
     val judgeDirection: String = "",
     val step1Extraction: String = "",
     val draftText: String = "",
     val grade: DraftGrade = DraftGrade.NONE,
     val chatMessages: List<RefinementMessage> = emptyList(),
+    val triageResult: CaseTriageResult? = null,
     val isSavedToArchive: Boolean = false
 )
 
@@ -132,7 +160,70 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _companionMessages = MutableStateFlow<List<RefinementMessage>>(emptyList())
+    val companionMessages: StateFlow<List<RefinementMessage>> = _companionMessages.asStateFlow()
+
+    private val _isCompanionThinking = MutableStateFlow(false)
+    val isCompanionThinking: StateFlow<Boolean> = _isCompanionThinking.asStateFlow()
+
+    private val _companionStreamingText = MutableStateFlow("")
+    val companionStreamingText: StateFlow<String> = _companionStreamingText.asStateFlow()
+
+    private val _companionError = MutableStateFlow<String?>(null)
+    val companionError: StateFlow<String?> = _companionError.asStateFlow()
+
+    private val _isRecordingAudio = MutableStateFlow(false)
+    val isRecordingAudio: StateFlow<Boolean> = _isRecordingAudio.asStateFlow()
+
+    private val _recordingDurationSec = MutableStateFlow(0)
+    val recordingDurationSec: StateFlow<Int> = _recordingDurationSec.asStateFlow()
+
+    private val _recordingTarget = MutableStateFlow<VoiceRecordingTarget?>(null)
+    val recordingTarget: StateFlow<VoiceRecordingTarget?> = _recordingTarget.asStateFlow()
+
+    private val _isTranscribingAudio = MutableStateFlow(false)
+    val isTranscribingAudio: StateFlow<Boolean> = _isTranscribingAudio.asStateFlow()
+
+    private val _transcribedDraftPreview = MutableStateFlow("")
+    val transcribedDraftPreview: StateFlow<String> = _transcribedDraftPreview.asStateFlow()
+
+    private val _isSynthesizingSpeech = MutableStateFlow(false)
+    val isSynthesizingSpeech: StateFlow<Boolean> = _isSynthesizingSpeech.asStateFlow()
+
+    private val _isPlayingSpeech = MutableStateFlow(false)
+    val isPlayingSpeech: StateFlow<Boolean> = _isPlayingSpeech.asStateFlow()
+
+    private val _speakingMsgTimestamp = MutableStateFlow<Long?>(null)
+    val speakingMsgTimestamp: StateFlow<Long?> = _speakingMsgTimestamp.asStateFlow()
+
+    private val _isTriagingCase = MutableStateFlow(false)
+    val isTriagingCase: StateFlow<Boolean> = _isTriagingCase.asStateFlow()
+
+    private val _companionAttachedDocs = MutableStateFlow<List<AttachedDocumentFile>>(emptyList())
+    val companionAttachedDocs: StateFlow<List<AttachedDocumentFile>> = _companionAttachedDocs.asStateFlow()
+
+    private val _isSmartSearchingArchives = MutableStateFlow(false)
+    val isSmartSearchingArchives: StateFlow<Boolean> = _isSmartSearchingArchives.asStateFlow()
+
+    private val _semanticMatches = MutableStateFlow<Map<String, SemanticArchiveMatch>>(emptyMap())
+    val semanticMatches: StateFlow<Map<String, SemanticArchiveMatch>> = _semanticMatches.asStateFlow()
+
+    private val _semanticSearchActive = MutableStateFlow(false)
+    val semanticSearchActive: StateFlow<Boolean> = _semanticSearchActive.asStateFlow()
+
+    private val liveController = LiveJudicialSessionController()
+    val liveSessionState: StateFlow<LiveSessionUiState> = liveController.sessionState
+    val liveInputTranscript: StateFlow<String> = liveController.liveInputTranscript
+    val liveOutputTranscript: StateFlow<String> = liveController.liveOutputTranscript
+
+    private val voiceRecorder = VoiceRecorderController()
+    private val audioPlayback = AudioPlaybackController()
+    private var recordingTimerJob: Job? = null
+    private var activeAudioJob: Job? = null
+    private var activeSpeechJob: Job? = null
+    private var activeLiveJob: Job? = null
     private var activeGenerationJob: Job? = null
+    private var activeCompanionJob: Job? = null
     private var onCloudUpsert: ((CaseEntity) -> Unit)? = null
     private var onCloudDelete: ((String) -> Unit)? = null
 
@@ -144,11 +235,17 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 _isLocked.value = true
             }
             _isArchiveUnlocked.value = !loadedSettings.archiveLockEnabled
+            if (loadedSettings.companionChatJson.isNotBlank()) {
+                _companionMessages.value = JudicialRepository.decodeChatHistory(loadedSettings.companionChatJson)
+            }
 
             if (loadedSettings.activeCaseId.isNotBlank()) {
                 val existing = repository.getCaseById(loadedSettings.activeCaseId)
                 if (existing != null && !existing.isArchived) {
                     loadWorkspaceFromEntity(existing)
+                    if (existing.step1ExtractionText.isNotBlank() && existing.draftText.isBlank()) {
+                        _generationStatus.value = GenerationStatus.AwaitingApproval
+                    }
                 }
             }
         }
@@ -295,6 +392,113 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun addPlaintiffDocuments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val added = mutableListOf<AttachedDocumentFile>()
+            uris.forEach { uri ->
+                DocumentImporter.prepareDocumentForAi(appContext, uri).fold(
+                    onSuccess = { added.add(it) },
+                    onFailure = { err -> _toastMessage.value = err.message ?: "ሰነዱን መጫን አልተቻለም።" }
+                )
+            }
+            if (added.isNotEmpty()) {
+                updateWorkspace { current ->
+                    current.copy(plaintiffDocs = current.plaintiffDocs + added)
+                }
+                _toastMessage.value = "${added.size} የከሳሽ ሰነድ(ዶች) ተጨምረዋል"
+            }
+        }
+    }
+
+    fun removePlaintiffDocument(docId: String) {
+        val target = _workspace.value.plaintiffDocs.firstOrNull { it.id == docId }
+        if (target != null) DocumentImporter.deleteCachedDocument(target)
+        updateWorkspace { current ->
+            current.copy(plaintiffDocs = current.plaintiffDocs.filterNot { it.id == docId })
+        }
+    }
+
+    fun addDefendantDocuments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val added = mutableListOf<AttachedDocumentFile>()
+            uris.forEach { uri ->
+                DocumentImporter.prepareDocumentForAi(appContext, uri).fold(
+                    onSuccess = { added.add(it) },
+                    onFailure = { err -> _toastMessage.value = err.message ?: "ሰነዱን መጫን አልተቻለም።" }
+                )
+            }
+            if (added.isNotEmpty()) {
+                updateWorkspace { current ->
+                    current.copy(defendantDocs = current.defendantDocs + added)
+                }
+                _toastMessage.value = "${added.size} የተከሳሽ ሰነድ(ዶች) ተጨምረዋል"
+            }
+        }
+    }
+
+    fun removeDefendantDocument(docId: String) {
+        val target = _workspace.value.defendantDocs.firstOrNull { it.id == docId }
+        if (target != null) DocumentImporter.deleteCachedDocument(target)
+        updateWorkspace { current ->
+            current.copy(defendantDocs = current.defendantDocs.filterNot { it.id == docId })
+        }
+    }
+
+    fun runCaseTriageEvaluation() {
+        val state = _workspace.value
+        if (state.plaintiffImagePaths.isEmpty() &&
+            state.defendantImagePaths.isEmpty() &&
+            state.plaintiffDocs.isEmpty() &&
+            state.defendantDocs.isEmpty() &&
+            state.plaintiffNotes.isBlank() &&
+            state.defendantNotes.isBlank() &&
+            state.step1Extraction.isBlank()
+        ) {
+            _toastMessage.value = "የመዝገብ ፍተሻ ለማድረግ መጀመሪያ ፎቶ፣ ሰነድ ወይም ማስታወሻ ያስገቡ።"
+            return
+        }
+        if (_isTriagingCase.value) return
+
+        viewModelScope.launch {
+            _isTriagingCase.value = true
+            val pBitmaps = ImageProcessor.loadBitmaps(state.plaintiffImagePaths.take(3))
+            val dBitmaps = ImageProcessor.loadBitmaps(state.defendantImagePaths.take(3))
+            try {
+                val result = aiEngine.evaluateCaseTriage(
+                    selectedCaseType = state.caseType,
+                    fileNumber = state.fileNumber,
+                    plaintiffNotes = state.plaintiffNotes,
+                    defendantNotes = state.defendantNotes,
+                    judgeDirection = state.judgeDirection,
+                    step1Extraction = state.step1Extraction,
+                    plaintiffBitmaps = pBitmaps,
+                    defendantBitmaps = dBitmaps,
+                    plaintiffDocs = state.plaintiffDocs,
+                    defendantDocs = state.defendantDocs
+                )
+                _workspace.update { it.copy(triageResult = result) }
+                _toastMessage.value = "የመዝገብ ፍተሻና ዝግጁነት ደረጃ ተጠናቋል (${result.readinessScore}%)።"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Case triage failed", e)
+                _toastMessage.value = aiEngine.toAmharicErrorMessage(e)
+            } finally {
+                pBitmaps.forEach { it.recycle() }
+                dBitmaps.forEach { it.recycle() }
+                _isTriagingCase.value = false
+            }
+        }
+    }
+
+    fun applyTriageRecommendedCaseType() {
+        val rec = _workspace.value.triageResult?.recommendedCaseType ?: return
+        selectCaseType(rec)
+        _toastMessage.value = "የመዝገቡ ዓይነት ወደ «${rec.amharicLabel}» ተቀይሯል።"
+    }
+
     fun updateDraftGrade(grade: DraftGrade) {
         updateWorkspace { it.copy(grade = grade) }
         _toastMessage.value = "ደረጃ ተመዝግቧል፡ ${grade.amharicLabel}"
@@ -321,15 +525,28 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun generateTwoStepJudgment() {
+    fun updateStep1Extraction(value: String) {
+        updateWorkspace { it.copy(step1Extraction = value) }
+        if (_generationStatus.value is GenerationStatus.Error) {
+            _generationStatus.value = if (value.isNotBlank()) {
+                GenerationStatus.AwaitingApproval
+            } else {
+                GenerationStatus.Idle
+            }
+        }
+    }
+
+    fun runStep1ExtractionOnly() {
         val state = _workspace.value
         if (state.plaintiffImagePaths.isEmpty() &&
             state.defendantImagePaths.isEmpty() &&
+            state.plaintiffDocs.isEmpty() &&
+            state.defendantDocs.isEmpty() &&
             state.plaintiffNotes.isBlank() &&
             state.defendantNotes.isBlank()
         ) {
             _generationStatus.value = GenerationStatus.Error(
-                "እባክዎ ቢያንስ የከሳሽ ወይም የተከሳሽ የክስ ፎቶዎችን (ወይም ማስታወሻ) ያስገቡ።"
+                "እባክዎ ቢያንስ የከሳሽ ወይም የተከሳሽ ፎቶዎች፣ ሰነድ (PDF/DOCX) ወይም ማስታወሻ ያስገቡ።"
             )
             return
         }
@@ -343,7 +560,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
             try {
                 _generationStatus.value = GenerationStatus.RunningStep1(
-                    progressLabel = "ደረጃ 1/2፡ ፎቶዎችን ማንበብ፣ ፍሬ ነገር ማውጣት እና ጭብጥ መቅረጽ..."
+                    progressLabel = "ደረጃ 1/2፡ ፎቶዎችንና ሰነዶችን ማንበብ፣ ፍሬ ነገር ማጠቃለል እና ጭብጥ መቅረጽ..."
                 )
 
                 val pBitmaps = ImageProcessor.loadBitmaps(state.plaintiffImagePaths)
@@ -360,12 +577,14 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                         judgeDirection = state.judgeDirection,
                         plaintiffBitmaps = pBitmaps,
                         defendantBitmaps = dBitmaps,
+                        plaintiffDocs = state.plaintiffDocs,
+                        defendantDocs = state.defendantDocs,
                         customApiKey = customKey,
                         useCustomKey = useCustomKey,
                         modelOption = modelOption,
                         onStreamProgress = { partial ->
                             _generationStatus.value = GenerationStatus.RunningStep1(
-                                progressLabel = "ደረጃ 1/2፡ ፍሬ ነገርና ጭብጦች እየተቀረጹ ነው...",
+                                progressLabel = "ደረጃ 1/2፡ የክርክሩ ማጠቃለያና ጭብጦች እየተዘጋጁ ነው...",
                                 liveText = partial
                             )
                         }
@@ -376,14 +595,47 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 if (step1Result.isBlank()) {
-                    _generationStatus.value = GenerationStatus.Error("ደረጃ 1 ባዶ ምላሽ ሰጥቷል። እባክዎ እንደገና ይሞክሩ።")
+                    _generationStatus.value = GenerationStatus.Error("የክርክሩን ጭብጥና ማጠቃለያ ማውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።")
                     return@launch
                 }
 
-                updateWorkspace { it.copy(step1Extraction = step1Result) }
+                updateWorkspace {
+                    it.copy(
+                        step1Extraction = step1Result,
+                        draftText = "",
+                        isSavedToArchive = false
+                    )
+                }
+                _generationStatus.value = GenerationStatus.AwaitingApproval
+                _toastMessage.value = "የክርክሩ ጭብጥና ማጠቃለያ ተዘጋጅቷል። መርምረው «ውሳኔ ወይም ብይኑን ጀምር» ይጫኑ።"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Step 1 extraction failed", e)
+                _generationStatus.value = GenerationStatus.Error(aiEngine.toAmharicErrorMessage(e))
+            }
+        }
+    }
 
+    fun proceedToStep2Drafting() {
+        val state = _workspace.value
+        if (state.step1Extraction.isBlank()) {
+            _generationStatus.value = GenerationStatus.Error(
+                "ውሳኔ/ብይን ከመጀመርዎ በፊት መጀመሪያ የክርክሩን ጭብጥና ማጠቃለያ ያውጡ።"
+            )
+            return
+        }
+
+        activeGenerationJob?.cancel()
+        activeGenerationJob = viewModelScope.launch {
+            val currentSettings = settings.value
+            val modelOption = AiModelOption.fromModelId(currentSettings.preferredModelId)
+            val customKey = currentSettings.customApiKey
+            val useCustomKey = currentSettings.useCustomApiKey
+
+            try {
                 _generationStatus.value = GenerationStatus.RunningStep2(
-                    progressLabel = "ደረጃ 2/2፡ ከማህደር ስልት በመማር ጥልቅ የሕግ ትንተናና ውሳኔ በማዘጋጀት ላይ..."
+                    progressLabel = "ደረጃ 2/2፡ በጸደቀው ጭብጥና ከማህደር ስልት በመማር ጥልቅ ውሳኔ/ብይን እየተጻፈ ነው..."
                 )
 
                 val styleRefs = repository.getStyleReferencesFor(state.caseType)
@@ -396,7 +648,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     plaintiffLabel = state.plaintiffNotes,
                     defendantLabel = state.defendantNotes,
                     judgeDirection = state.judgeDirection,
-                    step1Extraction = step1Result,
+                    step1Extraction = state.step1Extraction,
                     styleReferences = styleRefs,
                     customApiKey = customKey,
                     useCustomKey = useCustomKey,
@@ -417,7 +669,6 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
                 updateWorkspace {
                     it.copy(
-                        step1Extraction = step1Result,
                         draftText = step2Result,
                         isSavedToArchive = false
                     )
@@ -432,10 +683,510 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Two-step generation failed", e)
+                Log.e(TAG, "Step 2 drafting failed", e)
                 _generationStatus.value = GenerationStatus.Error(aiEngine.toAmharicErrorMessage(e))
             }
         }
+    }
+
+    fun openCompanionWithActiveCase() {
+        viewModelScope.launch {
+            settingsRepository.setAttachCaseToCompanion(true)
+            _activeTab.value = NavTab.COMPANION_CHAT
+        }
+    }
+
+    fun toggleAttachCaseToCompanion() {
+        viewModelScope.launch {
+            settingsRepository.setAttachCaseToCompanion(!settings.value.attachCaseToCompanion)
+        }
+    }
+
+    fun toggleGoogleSearchGrounding() {
+        viewModelScope.launch {
+            val next = !settings.value.googleSearchEnabled
+            settingsRepository.setGoogleSearchEnabled(next)
+            _toastMessage.value = if (next) {
+                "Google Search (የቀጥታ መረጃ ማጣቀሻ) በርቷል።"
+            } else {
+                "Google Search ጠፍቷል።"
+            }
+        }
+    }
+
+    fun attachCompanionDocuments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val added = mutableListOf<AttachedDocumentFile>()
+            uris.forEach { uri ->
+                DocumentImporter.prepareDocumentForAi(appContext, uri).fold(
+                    onSuccess = { added.add(it) },
+                    onFailure = { err -> _toastMessage.value = err.message ?: "ፋይሉን መጫን አልተቻለም።" }
+                )
+            }
+            if (added.isNotEmpty()) {
+                _companionAttachedDocs.update { (it + added).take(4) }
+                _toastMessage.value = "${added.size} ሰነድ(ዶች) ለውይይት ተያይዘዋል"
+            }
+        }
+    }
+
+    fun removeCompanionDocument(docId: String) {
+        val target = _companionAttachedDocs.value.firstOrNull { it.id == docId }
+        if (target != null) DocumentImporter.deleteCachedDocument(target)
+        _companionAttachedDocs.update { list -> list.filterNot { it.id == docId } }
+    }
+
+    fun startLiveJudicialSession(
+        mode: LiveSessionMode,
+        sourceLang: CourtLanguage,
+        targetLang: CourtLanguage
+    ) {
+        stopVoicePlayback()
+        cancelVoiceRecording()
+        activeLiveJob?.cancel()
+        activeLiveJob = viewModelScope.launch {
+            val currentSettings = settings.value
+            val state = _workspace.value
+            val activeContext = if (currentSettings.attachCaseToCompanion && mode == LiveSessionMode.LEGAL_CONVERSATION) {
+                val styleRefs = repository.getStyleReferencesFor(state.caseType)
+                JudicialPrompts.buildCompanionContextBlock(
+                    fileNumber = state.fileNumber,
+                    caseType = state.caseType,
+                    ethiopianDate = state.ethiopianDate,
+                    plaintiffNotes = state.plaintiffNotes,
+                    defendantNotes = state.defendantNotes,
+                    judgeDirection = state.judgeDirection,
+                    step1Extraction = state.step1Extraction,
+                    draftExcerpt = state.draftText,
+                    styleReferences = styleRefs
+                )
+            } else {
+                ""
+            }
+            liveController.startSession(
+                mode = mode,
+                sourceLang = sourceLang,
+                targetLang = targetLang,
+                activeCaseContext = activeContext
+            )
+        }
+    }
+
+    fun stopLiveJudicialSession() {
+        viewModelScope.launch {
+            val inputSummary = liveController.liveInputTranscript.value.trim()
+            val outputSummary = liveController.liveOutputTranscript.value.trim()
+            liveController.stopSession()
+            activeLiveJob?.cancel()
+
+            if (inputSummary.isNotBlank() || outputSummary.isNotBlank()) {
+                val newEntries = buildList {
+                    if (inputSummary.isNotBlank()) {
+                        add(RefinementMessage(role = "user", content = "🔴 Live: $inputSummary"))
+                    }
+                    if (outputSummary.isNotBlank()) {
+                        add(RefinementMessage(role = "model", content = outputSummary))
+                    }
+                }
+                val updated = (_companionMessages.value + newEntries).takeLast(40)
+                _companionMessages.value = updated
+                settingsRepository.saveCompanionChatJson(
+                    JudicialRepository.encodeChatHistory(updated)
+                )
+            }
+        }
+    }
+
+    fun sendCompanionMessage(userText: String, fromVoice: Boolean = false) {
+        val trimmed = userText.trim()
+        val pendingDocs = _companionAttachedDocs.value
+        if ((trimmed.isBlank() && pendingDocs.isEmpty()) || _isCompanionThinking.value) return
+
+        val effectiveQuery = trimmed.ifBlank { "የተያያዙትን ሰነዶች ዋና ፍሬ ነገር፣ አንቀጾችና የሕግ አንድምታ ተንትን።" }
+        stopVoicePlayback()
+
+        val docSummaryLabel = if (pendingDocs.isNotEmpty()) {
+            pendingDocs.joinToString(", ") { it.fileName }
+        } else {
+            ""
+        }
+
+        val priorHistory = _companionMessages.value
+        val displayContent = if (fromVoice) "🎤 $effectiveQuery" else effectiveQuery
+        val userMsg = RefinementMessage(
+            role = "user",
+            content = displayContent,
+            attachmentLabel = docSummaryLabel
+        )
+        val withUserMsg = (priorHistory + userMsg).takeLast(40)
+        _companionMessages.value = withUserMsg
+        _companionError.value = null
+        _companionStreamingText.value = ""
+        _isCompanionThinking.value = true
+
+        viewModelScope.launch {
+            settingsRepository.saveCompanionChatJson(
+                JudicialRepository.encodeChatHistory(withUserMsg)
+            )
+        }
+
+        activeCompanionJob?.cancel()
+        activeCompanionJob = viewModelScope.launch {
+            val currentSettings = settings.value
+            val modelOption = AiModelOption.fromModelId(currentSettings.preferredModelId)
+            val state = _workspace.value
+
+            try {
+                val activeContext = if (currentSettings.attachCaseToCompanion) {
+                    val styleRefs = repository.getStyleReferencesFor(state.caseType)
+                    JudicialPrompts.buildCompanionContextBlock(
+                        fileNumber = state.fileNumber,
+                        caseType = state.caseType,
+                        ethiopianDate = state.ethiopianDate,
+                        plaintiffNotes = state.plaintiffNotes,
+                        defendantNotes = state.defendantNotes,
+                        judgeDirection = state.judgeDirection,
+                        step1Extraction = state.step1Extraction,
+                        draftExcerpt = state.draftText,
+                        styleReferences = styleRefs
+                    )
+                } else {
+                    ""
+                }
+
+                val reply = aiEngine.chatWithLegalCompanion(
+                    userMessage = effectiveQuery,
+                    history = priorHistory,
+                    activeCaseContext = activeContext,
+                    attachedDocs = pendingDocs,
+                    enableGoogleSearch = currentSettings.googleSearchEnabled,
+                    customApiKey = currentSettings.customApiKey,
+                    useCustomKey = currentSettings.useCustomApiKey,
+                    modelOption = modelOption,
+                    onStreamProgress = { partial ->
+                        _companionStreamingText.value = partial
+                    }
+                )
+
+                if (reply.text.isBlank()) {
+                    _companionError.value = "ወዳጅዎ Gemini ባዶ ምላሽ መልሷል። እባክዎ እንደገና ይሞክሩ።"
+                } else {
+                    val assistantMsg = RefinementMessage(
+                        role = "model",
+                        content = reply.text,
+                        sources = reply.sources,
+                        searchSuggestionHtml = reply.searchSuggestionHtml
+                    )
+                    val updatedHistory = (withUserMsg + assistantMsg).takeLast(40)
+                    _companionMessages.value = updatedHistory
+                    settingsRepository.saveCompanionChatJson(
+                        JudicialRepository.encodeChatHistory(updatedHistory)
+                    )
+                    // Clear attached docs after one-shot grounding on that turn
+                    pendingDocs.forEach { DocumentImporter.deleteCachedDocument(it) }
+                    _companionAttachedDocs.value = emptyList()
+
+                    if (fromVoice && currentSettings.voiceAutoReplyEnabled) {
+                        speakCompanionText(reply.text, assistantMsg.timestamp)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Companion legal chat failed", e)
+                _companionError.value = aiEngine.toAmharicErrorMessage(e)
+            } finally {
+                _companionStreamingText.value = ""
+                _isCompanionThinking.value = false
+            }
+        }
+    }
+
+    fun toggleVoiceAutoReply() {
+        viewModelScope.launch {
+            val next = !settings.value.voiceAutoReplyEnabled
+            settingsRepository.setVoiceAutoReplyEnabled(next)
+            if (!next) stopVoicePlayback()
+        }
+    }
+
+    fun startVoiceRecording(target: VoiceRecordingTarget) {
+        if (_isRecordingAudio.value || _isTranscribingAudio.value) return
+        stopVoicePlayback()
+        val started = voiceRecorder.startRecording(appContext)
+        started.fold(
+            onSuccess = {
+                _recordingTarget.value = target
+                _recordingDurationSec.value = 0
+                _isRecordingAudio.value = true
+                recordingTimerJob?.cancel()
+                recordingTimerJob = viewModelScope.launch {
+                    while (_isRecordingAudio.value) {
+                        delay(1000L)
+                        _recordingDurationSec.update { it + 1 }
+                    }
+                }
+            },
+            onFailure = { err ->
+                _toastMessage.value = "የድምፅ ቀረጻ መጀመር አልተቻለም፡ ${err.message}"
+            }
+        )
+    }
+
+    fun stopVoiceRecordingAndProcess() {
+        val target = _recordingTarget.value ?: VoiceRecordingTarget.COMPANION_VOICE_CHAT
+        recordingTimerJob?.cancel()
+        _isRecordingAudio.value = false
+        _recordingTarget.value = null
+        val file: File? = voiceRecorder.stopRecording()
+        if (file == null || !file.exists()) {
+            _toastMessage.value = "የተቀዳው ድምፅ በጣም አጭር ወይም ባዶ ነው፤ እባክዎ እንደገና ይሞክሩ።"
+            return
+        }
+
+        activeAudioJob?.cancel()
+        activeAudioJob = viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    val data = file.readBytes()
+                    runCatching { file.delete() }
+                    data
+                }
+                if (bytes.isEmpty()) {
+                    _toastMessage.value = "የተቀዳው ድምፅ ባዶ ነው።"
+                    return@launch
+                }
+                processAudioTranscription(
+                    audioBytes = bytes,
+                    mimeType = "audio/mp4",
+                    target = target,
+                    contextHint = buildAudioContextHint(target)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Processing recorded audio failed", e)
+                _toastMessage.value = aiEngine.toAmharicErrorMessage(e)
+            }
+        }
+    }
+
+    fun cancelVoiceRecording() {
+        recordingTimerJob?.cancel()
+        _isRecordingAudio.value = false
+        _recordingDurationSec.value = 0
+        _recordingTarget.value = null
+        voiceRecorder.stopSilently()
+    }
+
+    fun transcribeSelectedAudioUri(uri: Uri, target: VoiceRecordingTarget) {
+        if (_isTranscribingAudio.value) return
+        stopVoicePlayback()
+        activeAudioJob?.cancel()
+        activeAudioJob = viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                AudioFileReader.readFromUri(appContext, uri)
+            }
+            loaded.fold(
+                onSuccess = { audio ->
+                    processAudioTranscription(
+                        audioBytes = audio.bytes,
+                        mimeType = audio.mimeType,
+                        target = target,
+                        contextHint = buildAudioContextHint(target, audio.displayName)
+                    )
+                },
+                onFailure = { err ->
+                    _toastMessage.value = err.message ?: "የድምፅ ፋይሉን ማንበብ አልተቻለም።"
+                }
+            )
+        }
+    }
+
+    fun clearTranscribedDraftPreview() {
+        _transcribedDraftPreview.value = ""
+    }
+
+    fun speakCompanionText(text: String, messageTimestamp: Long) {
+        if (text.isBlank()) return
+        if (_speakingMsgTimestamp.value == messageTimestamp &&
+            (_isPlayingSpeech.value || _isSynthesizingSpeech.value)
+        ) {
+            stopVoicePlayback()
+            return
+        }
+
+        stopVoicePlayback()
+        activeSpeechJob = viewModelScope.launch {
+            _isSynthesizingSpeech.value = true
+            _speakingMsgTimestamp.value = messageTimestamp
+            val result = aiEngine.synthesizeSpeechWav(text)
+            _isSynthesizingSpeech.value = false
+
+            result.fold(
+                onSuccess = { wavBytes ->
+                    audioPlayback.playWavBytes(
+                        context = appContext,
+                        wavBytes = wavBytes,
+                        onStarted = {
+                            _isPlayingSpeech.value = true
+                        },
+                        onCompleted = {
+                            _isPlayingSpeech.value = false
+                            _speakingMsgTimestamp.value = null
+                        },
+                        onError = { errMsg ->
+                            _isPlayingSpeech.value = false
+                            _speakingMsgTimestamp.value = null
+                            _toastMessage.value = errMsg
+                        }
+                    )
+                },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    Log.w(TAG, "Gemini TTS synthesis failed", err)
+                    _isPlayingSpeech.value = false
+                    _speakingMsgTimestamp.value = null
+                    _toastMessage.value = "የድምፅ መልስ ማዘጋጀት አልተቻለም፡ ${aiEngine.toAmharicErrorMessage(err)}"
+                }
+            )
+        }
+    }
+
+    fun stopVoicePlayback() {
+        activeSpeechJob?.cancel()
+        audioPlayback.stop()
+        _isSynthesizingSpeech.value = false
+        _isPlayingSpeech.value = false
+        _speakingMsgTimestamp.value = null
+    }
+
+    private fun buildAudioContextHint(
+        target: VoiceRecordingTarget,
+        fileName: String = ""
+    ): String {
+        val state = _workspace.value
+        val roleHint = when (target) {
+            VoiceRecordingTarget.COMPANION_VOICE_CHAT -> "የዳኛ ኑህ የሕግ ውይይት ጥያቄ"
+            VoiceRecordingTarget.COMPANION_TRANSCRIBE_ONLY -> "የችሎት ወይም የሕግ ድምፅ ቅጂ ወደ ጽሁፍ"
+            VoiceRecordingTarget.WORKSPACE_JUDGE_DIRECTION -> "የዳኛው የዳኝነት አቋም/መመሪያ ንግግር"
+            VoiceRecordingTarget.WORKSPACE_PLAINTIFF_NOTES -> "የከሳሽ / ይግባኝ ባይ ክስ ማስታወሻ"
+            VoiceRecordingTarget.WORKSPACE_DEFENDANT_NOTES -> "የተከሳሽ / መልስ ሰጪ መልስ ማስታወሻ"
+        }
+        return buildString {
+            append(roleHint)
+            if (state.fileNumber.isNotBlank()) append(" • መ/ቁ ${state.fileNumber}")
+            if (fileName.isNotBlank()) append(" • ፋይል፡ $fileName")
+        }
+    }
+
+    private suspend fun processAudioTranscription(
+        audioBytes: ByteArray,
+        mimeType: String,
+        target: VoiceRecordingTarget,
+        contextHint: String
+    ) {
+        _isTranscribingAudio.value = true
+        _transcribedDraftPreview.value = ""
+        val currentSettings = settings.value
+        val modelOption = AiModelOption.fromModelId(currentSettings.preferredModelId)
+
+        try {
+            val transcript = aiEngine.transcribeAudioToText(
+                audioBytes = audioBytes,
+                mimeType = mimeType,
+                contextHint = contextHint,
+                customApiKey = currentSettings.customApiKey,
+                useCustomKey = currentSettings.useCustomApiKey,
+                modelOption = modelOption,
+                onStreamProgress = { partial ->
+                    _transcribedDraftPreview.value = partial
+                }
+            )
+
+            if (transcript.isBlank()) {
+                _toastMessage.value = "በድምፁ ውስጥ ሊገለበጥ የሚችል ንግግር አልተገኘም።"
+                return
+            }
+
+            when (target) {
+                VoiceRecordingTarget.COMPANION_VOICE_CHAT -> {
+                    _transcribedDraftPreview.value = ""
+                    sendCompanionMessage(transcript, fromVoice = true)
+                }
+
+                VoiceRecordingTarget.COMPANION_TRANSCRIBE_ONLY -> {
+                    _transcribedDraftPreview.value = transcript
+                    _toastMessage.value = "ድምፁ ወደ ጽሁፍ ተቀይሯል።"
+                }
+
+                VoiceRecordingTarget.WORKSPACE_JUDGE_DIRECTION -> {
+                    _transcribedDraftPreview.value = transcript
+                    updateWorkspace { current ->
+                        val next = if (current.judgeDirection.isBlank()) transcript else "${current.judgeDirection.trim()}\n$transcript"
+                        current.copy(judgeDirection = next)
+                    }
+                    _toastMessage.value = "ድምፁ ወደ «የዳኛው መመሪያ» ተገልብጧል።"
+                }
+
+                VoiceRecordingTarget.WORKSPACE_PLAINTIFF_NOTES -> {
+                    _transcribedDraftPreview.value = transcript
+                    updateWorkspace { current ->
+                        val next = if (current.plaintiffNotes.isBlank()) transcript else "${current.plaintiffNotes.trim()}\n$transcript"
+                        current.copy(plaintiffNotes = next)
+                    }
+                    _toastMessage.value = "ድምፁ ወደ «የከሳሽ ማስታወሻ» ተገልብጧል።"
+                }
+
+                VoiceRecordingTarget.WORKSPACE_DEFENDANT_NOTES -> {
+                    _transcribedDraftPreview.value = transcript
+                    updateWorkspace { current ->
+                        val next = if (current.defendantNotes.isBlank()) transcript else "${current.defendantNotes.trim()}\n$transcript"
+                        current.copy(defendantNotes = next)
+                    }
+                    _toastMessage.value = "ድምፁ ወደ «የተከሳሽ ማስታወሻ» ተገልብጧል።"
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Audio transcription failed", e)
+            val err = aiEngine.toAmharicErrorMessage(e)
+            if (target == VoiceRecordingTarget.COMPANION_VOICE_CHAT || target == VoiceRecordingTarget.COMPANION_TRANSCRIBE_ONLY) {
+                _companionError.value = err
+            }
+            _toastMessage.value = err
+        } finally {
+            _isTranscribingAudio.value = false
+        }
+    }
+
+    fun clearCompanionChat() {
+        activeCompanionJob?.cancel()
+        stopVoicePlayback()
+        _isCompanionThinking.value = false
+        _companionStreamingText.value = ""
+        _companionError.value = null
+        _companionMessages.value = emptyList()
+        viewModelScope.launch {
+            settingsRepository.saveCompanionChatJson("")
+            _toastMessage.value = "አዲስ የሕግ ውይይት ተከፍቷል።"
+        }
+    }
+
+    fun applyInsightToJudgeDirection(insightText: String) {
+        val snippet = insightText.trim().take(800)
+        if (snippet.isBlank()) return
+        updateWorkspace { current ->
+            val combined = if (current.judgeDirection.isBlank()) {
+                snippet
+            } else {
+                "${current.judgeDirection.trim()}\n\n$snippet"
+            }
+            current.copy(judgeDirection = combined)
+        }
+        _toastMessage.value = "የውይይቱ ሀሳብ ወደ ዳኛው መመሪያ ተጨምሯል።"
     }
 
     fun sendRefinementMessage(userText: String) {
@@ -771,6 +1522,60 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun runSemanticArchiveSearch(query: String) {
+        val trimmed = query.trim()
+        val allArchived = archivedCases.value
+        if (trimmed.isBlank()) {
+            clearSemanticSearch()
+            return
+        }
+        if (allArchived.isEmpty()) {
+            _toastMessage.value = "በማህደር ውስጥ የተቀመጠ መዝገብ የለም።"
+            return
+        }
+        viewModelScope.launch {
+            _isSmartSearchingArchives.value = true
+            try {
+                val matches = aiEngine.semanticSearchArchives(trimmed, allArchived)
+                _semanticMatches.value = matches.associateBy { it.caseId }
+                _semanticSearchActive.value = true
+                _toastMessage.value = if (matches.isEmpty()) {
+                    "ከፍለጋው ጋር በቀጥታ የሚዛመድ መዝገብ አልተገኘም።"
+                } else {
+                    "${matches.size} ተዛማጅ መዝገቦች በትርጉም ተገኝተዋል።"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Semantic archive search failed", e)
+                _toastMessage.value = aiEngine.toAmharicErrorMessage(e)
+            } finally {
+                _isSmartSearchingArchives.value = false
+            }
+        }
+    }
+
+    fun matchArchivesWithActiveCase() {
+        val state = _workspace.value
+        val combinedConcept = buildString {
+            append(state.caseType.amharicLabel)
+            if (state.judgeDirection.isNotBlank()) append(" • ${state.judgeDirection.take(250)}")
+            if (state.step1Extraction.isNotBlank()) append(" • ${state.step1Extraction.take(400)}")
+            if (state.plaintiffNotes.isNotBlank()) append(" • ${state.plaintiffNotes.take(200)}")
+            if (state.defendantNotes.isNotBlank()) append(" • ${state.defendantNotes.take(200)}")
+        }.trim()
+        if (combinedConcept.length <= state.caseType.amharicLabel.length) {
+            _toastMessage.value = "ለማዛመድ መጀመሪያ በመሥሪያ ቦታ መዝገብ ወይም ጭብጥ ይኑርዎት።"
+            return
+        }
+        runSemanticArchiveSearch(combinedConcept)
+    }
+
+    fun clearSemanticSearch() {
+        _semanticSearchActive.value = false
+        _semanticMatches.value = emptyMap()
+    }
+
     fun loadArchiveIntoWorkspace(entity: CaseEntity) {
         val fresh = WorkspaceUiState(
             caseId = UUID.randomUUID().toString(),
@@ -993,4 +1798,12 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         isStyleReference = false,
         sourceFormat = "WORKSPACE"
     )
+
+    override fun onCleared() {
+        super.onCleared()
+        activeLiveJob?.cancel()
+        recordingTimerJob?.cancel()
+        voiceRecorder.stopSilently()
+        audioPlayback.stop()
+    }
 }

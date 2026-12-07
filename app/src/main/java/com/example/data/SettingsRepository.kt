@@ -28,7 +28,11 @@ data class JudicialSettings(
     val googleEmail: String = "",
     val googleDisplayName: String = "",
     val lastDriveSyncTime: Long = 0L,
-    val autoDriveSync: Boolean = true
+    val autoDriveSync: Boolean = true,
+    val companionChatJson: String = "",
+    val attachCaseToCompanion: Boolean = true,
+    val voiceAutoReplyEnabled: Boolean = true,
+    val googleSearchEnabled: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -45,6 +49,10 @@ class SettingsRepository(private val context: Context) {
         val GOOGLE_DISPLAY_NAME = stringPreferencesKey("google_display_name")
         val LAST_DRIVE_SYNC_TIME = longPreferencesKey("last_drive_sync_time")
         val AUTO_DRIVE_SYNC = booleanPreferencesKey("auto_drive_sync")
+        val COMPANION_CHAT_JSON = stringPreferencesKey("companion_chat_json")
+        val ATTACH_CASE_TO_COMPANION = booleanPreferencesKey("attach_case_to_companion")
+        val VOICE_AUTO_REPLY_ENABLED = booleanPreferencesKey("voice_auto_reply_enabled")
+        val GOOGLE_SEARCH_ENABLED = booleanPreferencesKey("google_search_enabled")
     }
 
     val settingsFlow: Flow<JudicialSettings> = context.judicialPrefsDataStore.data.map { prefs ->
@@ -60,7 +68,11 @@ class SettingsRepository(private val context: Context) {
             googleEmail = prefs[Keys.GOOGLE_EMAIL].orEmpty(),
             googleDisplayName = prefs[Keys.GOOGLE_DISPLAY_NAME].orEmpty(),
             lastDriveSyncTime = prefs[Keys.LAST_DRIVE_SYNC_TIME] ?: 0L,
-            autoDriveSync = prefs[Keys.AUTO_DRIVE_SYNC] ?: true
+            autoDriveSync = prefs[Keys.AUTO_DRIVE_SYNC] ?: true,
+            companionChatJson = prefs[Keys.COMPANION_CHAT_JSON].orEmpty(),
+            attachCaseToCompanion = prefs[Keys.ATTACH_CASE_TO_COMPANION] ?: true,
+            voiceAutoReplyEnabled = prefs[Keys.VOICE_AUTO_REPLY_ENABLED] ?: true,
+            googleSearchEnabled = prefs[Keys.GOOGLE_SEARCH_ENABLED] ?: false
         )
     }
 
@@ -122,6 +134,30 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoDriveSync(enabled: Boolean) {
         context.judicialPrefsDataStore.edit { prefs ->
             prefs[Keys.AUTO_DRIVE_SYNC] = enabled
+        }
+    }
+
+    suspend fun saveCompanionChatJson(json: String) {
+        context.judicialPrefsDataStore.edit { prefs ->
+            prefs[Keys.COMPANION_CHAT_JSON] = json
+        }
+    }
+
+    suspend fun setAttachCaseToCompanion(enabled: Boolean) {
+        context.judicialPrefsDataStore.edit { prefs ->
+            prefs[Keys.ATTACH_CASE_TO_COMPANION] = enabled
+        }
+    }
+
+    suspend fun setVoiceAutoReplyEnabled(enabled: Boolean) {
+        context.judicialPrefsDataStore.edit { prefs ->
+            prefs[Keys.VOICE_AUTO_REPLY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setGoogleSearchEnabled(enabled: Boolean) {
+        context.judicialPrefsDataStore.edit { prefs ->
+            prefs[Keys.GOOGLE_SEARCH_ENABLED] = enabled
         }
     }
 

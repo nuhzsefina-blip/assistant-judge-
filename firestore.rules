@@ -28,11 +28,11 @@ service cloud.firestore {
     }
 
     function isValidCaseType(value) {
-      return value is string && value in ['APPEAL', 'DIRECT', 'RULING'];
+      return value is string && value in ['APPEAL', 'DIRECT', 'DECREE'];
     }
 
     function isValidGrade(value) {
-      return value is string && value in ['NONE', 'LOW', 'GOOD', 'EXCELLENT'];
+      return value is string && value in ['NONE', 'BAD', 'GOOD', 'EXCELLENT'];
     }
 
     function isValidCloudCase(data, userId) {
