@@ -14,6 +14,9 @@ interface CaseDao {
     @Query("SELECT * FROM cases WHERE isArchived = 1 ORDER BY updatedAt DESC")
     fun observeArchivedCases(): Flow<List<CaseEntity>>
 
+    @Query("SELECT * FROM cases ORDER BY updatedAt DESC")
+    suspend fun getAllCasesOnce(): List<CaseEntity>
+
     @Query("SELECT * FROM cases WHERE id = :id LIMIT 1")
     suspend fun getCaseById(id: String): CaseEntity?
 

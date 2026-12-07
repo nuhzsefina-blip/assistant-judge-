@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -74,12 +75,18 @@ import com.example.ui.theme.JudicialGold
 import com.example.ui.theme.JudicialGoldTint
 import com.example.ui.theme.NotoSerifEthiopicFamily
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ArchivesScreen(
     archivedCases: List<CaseEntity>,
     isImporting: Boolean,
     importStatus: String?,
+    archiveLockEnabled: Boolean,
+    isArchiveUnlocked: Boolean,
+    hasPasscodeConfigured: Boolean,
+    onVerifyArchivePin: (String) -> Boolean,
+    onArchiveBiometricSuccess: () -> Unit,
+    onDisableArchiveLockFallback: () -> Unit,
+    onLockArchiveNow: () -> Unit,
     onImportFiles: (List<Uri>, CaseType) -> Unit,
     onAddPastedCase: (String, String, String, CaseType, String, Boolean) -> Unit,
     onToggleStyleReference: (CaseEntity) -> Unit,
@@ -87,6 +94,16 @@ fun ArchivesScreen(
     onLoadIntoWorkspace: (CaseEntity) -> Unit,
     onExportPdf: (CaseEntity) -> Unit
 ) {
+    if (archiveLockEnabled && !isArchiveUnlocked) {
+        ArchiveBiometricGate(
+            hasPasscodeConfigured = hasPasscodeConfigured,
+            onVerifyPasscode = onVerifyArchivePin,
+            onBiometricSuccess = onArchiveBiometricSuccess,
+            onDisableArchiveLockFallback = onDisableArchiveLockFallback
+        )
+        return
+    }
+
     var selectedUploadTag by remember { mutableStateOf(CaseType.DIRECT) }
     var searchQuery by remember { mutableStateOf("") }
     var filterType by remember { mutableStateOf<CaseType?>(null) }
@@ -117,7 +134,6 @@ fun ArchivesScreen(
         }
     }
 
-    // Keep selectedCase synced with updated list
     val activeDetail = selectedCase?.let { sel ->
         archivedCases.firstOrNull { it.id == sel.id }
     }
@@ -144,7 +160,9 @@ fun ArchivesScreen(
                         filterType = filterType,
                         isImporting = isImporting,
                         importStatus = importStatus,
+                        archiveLockEnabled = archiveLockEnabled,
                         selectedCaseId = activeDetail?.id,
+                        onLockArchiveNow = onLockArchiveNow,
                         onSelectUploadTag = { selectedUploadTag = it },
                         onLaunchMultiFilePicker = {
                             multiFilePicker.launch(
@@ -186,7 +204,9 @@ fun ArchivesScreen(
                     filterType = filterType,
                     isImporting = isImporting,
                     importStatus = importStatus,
+                    archiveLockEnabled = archiveLockEnabled,
                     selectedCaseId = activeDetail?.id,
+                    onLockArchiveNow = onLockArchiveNow,
                     onSelectUploadTag = { selectedUploadTag = it },
                     onLaunchMultiFilePicker = {
                         multiFilePicker.launch(
@@ -269,7 +289,9 @@ private fun ArchivesListPane(
     filterType: CaseType?,
     isImporting: Boolean,
     importStatus: String?,
+    archiveLockEnabled: Boolean,
     selectedCaseId: String?,
+    onLockArchiveNow: () -> Unit,
     onSelectUploadTag: (CaseType) -> Unit,
     onLaunchMultiFilePicker: () -> Unit,
     onOpenPasteDialog: () -> Unit,
@@ -278,7 +300,7 @@ private fun ArchivesListPane(
     onSelectCase: (CaseEntity) -> Unit,
     onDeleteCase: (String) -> Unit
 ) {
-    // 1. Live Style Learning Status Banner (matching Screenshot 4)
+    // 1. Live Style Learning Status Banner + Re-Lock Pill
     val learningBorder = Brush.horizontalGradient(listOf(EmeraldTeal, JudicialGold))
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -309,6 +331,35 @@ private fun ArchivesListPane(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (archiveLockEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = JudicialGoldTint,
+                    border = BorderStroke(1.dp, JudicialGold.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onLockArchiveNow)
+                        .testTag("lock_archive_now_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "ማህደርን ቆልፍ",
+                            tint = JudicialGold,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "ቆልፍ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = JudicialGold
+                        )
+                    }
+                }
             }
         }
     }

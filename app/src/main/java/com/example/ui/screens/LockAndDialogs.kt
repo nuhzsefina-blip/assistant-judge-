@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
@@ -25,8 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -34,15 +39,18 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,20 +72,271 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import coil.compose.AsyncImage
 import com.example.data.CaseType
+import com.example.data.JudicialSettings
 import com.example.ui.theme.ChamberMidnight
 import com.example.ui.theme.CoralDanger
+import com.example.ui.theme.DefendantBlue
 import com.example.ui.theme.EmeraldTeal
+import com.example.ui.theme.EmeraldTealTint
 import com.example.ui.theme.JudicialGold
 import com.example.util.EthiopianCalendarHelper
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private fun Context.findFragmentActivity(): FragmentActivity? {
+fun Context.findFragmentActivity(): FragmentActivity? {
     var ctx = this
     while (ctx is ContextWrapper) {
         if (ctx is FragmentActivity) return ctx
         ctx = ctx.baseContext
     }
     return null
+}
+
+private fun launchBiometricPrompt(
+    context: Context,
+    title: String,
+    subtitle: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val activity = context.findFragmentActivity()
+    if (activity == null) {
+        onError("Biometric UI አልተገኘም፤ PIN ይጠቀሙ።")
+        return
+    }
+    val executor = ContextCompat.getMainExecutor(context)
+    val prompt = BiometricPrompt(
+        activity,
+        executor,
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                onSuccess()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                onError("ባዮሜትሪክ አልተሳካም ($errString)፤ PIN ወይም መልሶ መክፈቻ ይጠቀሙ።")
+            }
+        }
+    )
+
+    val builder = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(title)
+        .setSubtitle(subtitle)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        builder.setAllowedAuthenticators(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+    } else {
+        builder.setNegativeButtonText("PIN ተጠቀም")
+    }
+    prompt.authenticate(builder.build())
+}
+
+private fun canAuthenticateBiometric(context: Context): Boolean {
+    val bm = BiometricManager.from(context)
+    val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    } else {
+        BiometricManager.Authenticators.BIOMETRIC_WEAK
+    }
+    return bm.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+}
+
+@Composable
+fun ArchiveBiometricGate(
+    hasPasscodeConfigured: Boolean,
+    onVerifyPasscode: (String) -> Boolean,
+    onBiometricSuccess: () -> Unit,
+    onDisableArchiveLockFallback: () -> Unit
+) {
+    val context = LocalContext.current
+    var enteredPin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    val biometricAvailable = remember(context) { canAuthenticateBiometric(context) }
+
+    LaunchedEffect(biometricAvailable) {
+        if (biometricAvailable) {
+            launchBiometricPrompt(
+                context = context,
+                title = "ማህደር (Archives) ጥበቃ",
+                subtitle = "የተዘጉ የፍርድ ቤት መዝገቦችን ለመክፈት የጣት አሻራ ወይም ፊት ይጠቀሙ",
+                onSuccess = onBiometricSuccess,
+                onError = { errorMsg = it }
+            )
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.2.dp, JudicialGold.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("archive_biometric_gate")
+    ) {
+        Column(
+            modifier = Modifier.padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = JudicialGold.copy(alpha = 0.14f),
+                modifier = Modifier.size(64.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Fingerprint,
+                        contentDescription = "የArchive ባዮሜትሪክ መቆለፊያ",
+                        tint = JudicialGold,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "ማህደር (Archives) በባዮሜትሪክ ተቆልፏል",
+                style = MaterialTheme.typography.headlineSmall,
+                color = JudicialGold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "ሚስጥራዊ የተዘጉ የፍርድ ቤት መዝገቦችንና የአጻጻፍ ስልት ናሙናዎችን ለመክፈት በጣት አሻራ / ፊት ወይም PIN ያረጋግጡ።",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            if (biometricAvailable) {
+                Button(
+                    onClick = {
+                        launchBiometricPrompt(
+                            context = context,
+                            title = "ማህደር (Archives) ጥበቃ",
+                            subtitle = "የጣት አሻራ ወይም የፊት መለያ ይጠቀሙ",
+                            onSuccess = onBiometricSuccess,
+                            onError = { errorMsg = it }
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldTeal,
+                        contentColor = ChamberMidnight
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("archive_biometric_unlock_button")
+                ) {
+                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("በባዮሜትሪክ ክፈት (Unlock Biometrics)", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (hasPasscodeConfigured) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(6) { idx ->
+                        val filled = idx < enteredPin.length
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (filled) JudicialGold else MaterialTheme.colorScheme.outline
+                                )
+                        )
+                    }
+                }
+
+                PinKeypad(
+                    enteredPin = enteredPin,
+                    biometricAvailable = biometricAvailable,
+                    onDigit = { digit ->
+                        if (enteredPin.length < 6) {
+                            enteredPin += digit
+                            errorMsg = null
+                        }
+                    },
+                    onBackspace = {
+                        if (enteredPin.isNotEmpty()) {
+                            enteredPin = enteredPin.dropLast(1)
+                            errorMsg = null
+                        }
+                    },
+                    onBiometric = {
+                        launchBiometricPrompt(
+                            context = context,
+                            title = "ማህደር (Archives) ጥበቃ",
+                            subtitle = "የጣት አሻራ ወይም ፊት ይጠቀሙ",
+                            onSuccess = onBiometricSuccess,
+                            onError = { errorMsg = it }
+                        )
+                    }
+                )
+
+                Button(
+                    onClick = {
+                        if (enteredPin.length < 4) {
+                            errorMsg = "ቢያንስ 4 አሃዝ PIN ያስገቡ"
+                        } else if (!onVerifyPasscode(enteredPin)) {
+                            errorMsg = "የተሳሳተ PIN ነው"
+                            enteredPin = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialGold,
+                        contentColor = ChamberMidnight
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("በPIN ክፈት", fontWeight = FontWeight.Bold)
+                }
+            } else if (!biometricAvailable) {
+                // Emulator / device without biometric or PIN enrolled yet: clean unlock fallback
+                Button(
+                    onClick = onBiometricSuccess,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialGold,
+                        contentColor = ChamberMidnight
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("ማህደር ክፈት (በመሣሪያው ላይ Biometric አልተመዘገበም)", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (!errorMsg.isNullOrBlank()) {
+                Text(
+                    text = errorMsg.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CoralDanger,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            TextButton(onClick = onDisableArchiveLockFallback) {
+                Text(
+                    text = "የማህደር መቆለፊያን አንሳ (Disable Archive Lock)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -89,36 +348,7 @@ fun JudicialLockOverlay(
     val context = LocalContext.current
     var enteredPin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    val biometricAvailable = remember(context) {
-        val bm = BiometricManager.from(context)
-        bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
-            BiometricManager.BIOMETRIC_SUCCESS
-    }
-
-    fun launchBiometric() {
-        val activity = context.findFragmentActivity() ?: return
-        val executor = ContextCompat.getMainExecutor(context)
-        val prompt = BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onBiometricSuccess()
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    errorMsg = "ባዮሜትሪክ አልተሳካም፤ PIN ይጠቀሙ"
-                }
-            }
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("የኑህ ረዳት ዳኛና ወዳጅ")
-            .setSubtitle("የፍርድ ቤት መዝገቦችን ለመክፈት የጣት አሻራ ወይም ፊት ይጠቀሙ")
-            .setNegativeButtonText("PIN ተጠቀም")
-            .build()
-        prompt.authenticate(info)
-    }
+    val biometricAvailable = remember(context) { canAuthenticateBiometric(context) }
 
     Box(
         modifier = Modifier
@@ -160,13 +390,12 @@ fun JudicialLockOverlay(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "ሚስጥራዊ የፍርድ ቤት ሰነዶችን ለመጠበቅ PIN ያስገቡ",
+                    text = "ሚስጥራዊ የፍርድ ቤት ሰነዶችን ለመጠበቅ PIN ወይም ባዮሜትሪክ ያስገቡ",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
 
-                // PIN Dots Display
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -192,93 +421,31 @@ fun JudicialLockOverlay(
                     )
                 }
 
-                // Numeric Keypad
-                val rows = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("BIO", "0", "DEL")
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rows.forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            row.forEach { key ->
-                                when (key) {
-                                    "BIO" -> {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier
-                                                .size(60.dp)
-                                                .clip(CircleShape)
-                                                .clickable(enabled = biometricAvailable) {
-                                                    launchBiometric()
-                                                }
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Fingerprint,
-                                                    contentDescription = "ባዮሜትሪክ",
-                                                    tint = if (biometricAvailable) EmeraldTeal else MaterialTheme.colorScheme.outline
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    "DEL" -> {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier
-                                                .size(60.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    if (enteredPin.isNotEmpty()) {
-                                                        enteredPin = enteredPin.dropLast(1)
-                                                        errorMsg = null
-                                                    }
-                                                }
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Backspace,
-                                                    contentDescription = "አጥፋ",
-                                                    tint = CoralDanger
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    else -> {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                            modifier = Modifier
-                                                .size(60.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    if (enteredPin.length < 6) {
-                                                        enteredPin += key
-                                                        errorMsg = null
-                                                    }
-                                                }
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = key,
-                                                    style = MaterialTheme.typography.titleLarge,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                PinKeypad(
+                    enteredPin = enteredPin,
+                    biometricAvailable = biometricAvailable,
+                    onDigit = { digit ->
+                        if (enteredPin.length < 6) {
+                            enteredPin += digit
+                            errorMsg = null
                         }
+                    },
+                    onBackspace = {
+                        if (enteredPin.isNotEmpty()) {
+                            enteredPin = enteredPin.dropLast(1)
+                            errorMsg = null
+                        }
+                    },
+                    onBiometric = {
+                        launchBiometricPrompt(
+                            context = context,
+                            title = "የኑህ ረዳት ዳኛና ወዳጅ",
+                            subtitle = "የፍርድ ቤት መዝገቦችን ለመክፈት የጣት አሻራ ወይም ፊት ይጠቀሙ",
+                            onSuccess = onBiometricSuccess,
+                            onError = { errorMsg = it }
+                        )
                     }
-                }
+                )
 
                 Button(
                     onClick = {
@@ -314,12 +481,99 @@ fun JudicialLockOverlay(
 }
 
 @Composable
+private fun PinKeypad(
+    enteredPin: String,
+    biometricAvailable: Boolean,
+    onDigit: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onBiometric: () -> Unit
+) {
+    val rows = listOf(
+        listOf("1", "2", "3"),
+        listOf("4", "5", "6"),
+        listOf("7", "8", "9"),
+        listOf("BIO", "0", "DEL")
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        rows.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                row.forEach { key ->
+                    when (key) {
+                        "BIO" -> {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = biometricAvailable, onClick = onBiometric)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Fingerprint,
+                                        contentDescription = "ባዮሜትሪክ",
+                                        tint = if (biometricAvailable) EmeraldTeal else MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                            }
+                        }
+
+                        "DEL" -> {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = enteredPin.isNotEmpty(), onClick = onBackspace)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Backspace,
+                                        contentDescription = "አጥፋ",
+                                        tint = CoralDanger
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onDigit(key) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = key,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SecuritySetupDialog(
-    isLockEnabled: Boolean,
-    onEnableLock: (String) -> Unit,
-    onDisableLock: () -> Unit,
+    isAppLockEnabled: Boolean,
+    isArchiveLockEnabled: Boolean,
+    hasExistingPin: Boolean,
+    onSaveSecurity: (appLock: Boolean, archiveLock: Boolean, newPin: String?) -> Unit,
+    onDisableAllLocks: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var appLock by remember { mutableStateOf(isAppLockEnabled) }
+    var archiveLock by remember { mutableStateOf(isArchiveLockEnabled) }
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -328,25 +582,54 @@ fun SecuritySetupDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "የመሣሪያ መቆለፊያ (Passcode & Biometric)",
+                text = "የባዮሜትሪክ እና የPIN መቆለፊያ ቅንብር",
                 style = MaterialTheme.typography.titleLarge,
                 color = JudicialGold
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = if (isLockEnabled) {
-                        "የመዝገብ ጥበቃ መቆለፊያ አሁን ክፍት ነው። አዲስ PIN ማዘጋጀት ወይም መቆለፊያውን ማጥፋት ይችላሉ።"
-                    } else {
-                        "የፍርድ ቤት መዝገቦችን በስልኩ ላይ ለመጠበቅ ከ4 እስከ 6 አሃዝ PIN ያዘጋጁ (የጣት አሻራም አብሮ ይሠራል)።"
-                    },
-                    style = MaterialTheme.typography.bodySmall
-                )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("የማህደር (Archive) ባዮሜትሪክ መቆለፊያ", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "ማህደር (Archives) ሲከፈት የጣት አሻራ/ፊት ወይም PIN ይጠይቃል",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = archiveLock, onCheckedChange = { archiveLock = it })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ሙሉ መተግበሪያ መቆለፊያ", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "መተግበሪያው ሲከፈት PIN / ባዮሜትሪክ ይጠይቃል",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = appLock, onCheckedChange = { appLock = it })
+                }
+
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) pin = it },
-                    label = { Text("አዲስ PIN (4–6 አሃዝ)") },
+                    label = {
+                        Text(if (hasExistingPin) "አዲስ PIN (ለመቀየር ብቻ - አማራጭ)" else "PIN ያዘጋጁ (4–6 አሃዝ)")
+                    },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
@@ -369,11 +652,12 @@ fun SecuritySetupDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val enteringNewPin = pin.isNotEmpty() || confirmPin.isNotEmpty()
                     when {
-                        pin.length < 4 -> error = "PIN ቢያንስ 4 አሃዝ መሆን አለበት"
-                        pin != confirmPin -> error = "ሁለቱ PIN አይመሳሰሉም"
+                        enteringNewPin && pin.length < 4 -> error = "PIN ቢያንስ 4 አሃዝ መሆን አለበት"
+                        enteringNewPin && pin != confirmPin -> error = "ሁለቱ PIN አይመሳሰሉም"
                         else -> {
-                            onEnableLock(pin)
+                            onSaveSecurity(appLock, archiveLock, if (enteringNewPin) pin else null)
                             onDismiss()
                         }
                     }
@@ -388,19 +672,266 @@ fun SecuritySetupDialog(
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (isLockEnabled) {
+                if (isAppLockEnabled || isArchiveLockEnabled) {
                     TextButton(
                         onClick = {
-                            onDisableLock()
+                            onDisableAllLocks()
                             onDismiss()
                         }
                     ) {
-                        Text("መቆለፊያ አጥፋ", color = CoralDanger)
+                        Text("ሁሉንም አጥፋ", color = CoralDanger)
                     }
                 }
                 TextButton(onClick = onDismiss) {
                     Text("ዝጋ")
                 }
+            }
+        }
+    )
+}
+
+@Composable
+fun GoogleDriveSyncDialog(
+    settings: JudicialSettings,
+    isSigningIn: Boolean,
+    isSyncing: Boolean,
+    isSyncingFirestore: Boolean,
+    firestoreSyncedCount: Int?,
+    firestoreError: String?,
+    firestoreStatus: String?,
+    syncStatus: String?,
+    onSignInClick: (Activity) -> Unit,
+    onSyncNowClick: (Activity) -> Unit,
+    onSyncFirestoreNow: () -> Unit,
+    onSignOutClick: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context.findFragmentActivity()
+    val isSignedIn = settings.googleEmail.isNotBlank()
+    val lastSyncFormatted = remember(settings.lastDriveSyncTime) {
+        if (settings.lastDriveSyncTime <= 0L) {
+            "ገና አልተመሳሰለም"
+        } else {
+            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                .format(Date(settings.lastDriveSyncTime))
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.CloudSync, contentDescription = null, tint = EmeraldTeal)
+                Text(
+                    text = "Firebase & Google Drive Sync",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = JudicialGold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSignedIn) EmeraldTealTint else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSignedIn) EmeraldTeal.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountCircle,
+                            contentDescription = null,
+                            tint = if (isSignedIn) EmeraldTeal else DefendantBlue,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isSignedIn) settings.googleDisplayName.ifBlank { "Google መለያ" } else "አልገቡም",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (isSignedIn) settings.googleEmail else "መዝገቦችንና ማህደርን ለማስቀመጥ በGoogle ይግቡ",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Firestore Cloud Sync status & action
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Firebase Firestore Cloud",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = JudicialGold
+                        )
+                        Text(
+                            text = when {
+                                firestoreError != null -> "ሁኔታ: ስህተት — $firestoreError"
+                                firestoreSyncedCount != null -> "ሁኔታ: ንቁ • $firestoreSyncedCount መዝገብ(ቦች) ተመሳስለዋል"
+                                else -> "ሁኔታ: ከFirebase Firestore ጋር በመገናኘት ላይ..."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (firestoreError != null) CoralDanger else EmeraldTeal
+                        )
+                        if (!firestoreStatus.isNullOrBlank()) {
+                            Text(
+                                text = firestoreStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if ("ስህተት" in firestoreStatus || "አልተሳካም" in firestoreStatus) CoralDanger else EmeraldTeal
+                            )
+                        }
+                        Button(
+                            onClick = onSyncFirestoreNow,
+                            enabled = !isSyncingFirestore,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = JudicialGold,
+                                contentColor = ChamberMidnight
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sync_firestore_now_button")
+                        ) {
+                            if (isSyncingFirestore) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ChamberMidnight
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text("ሁሉንም ወደ Firestore አመሳስል", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (!isSignedIn) {
+                    Button(
+                        onClick = { activity?.let(onSignInClick) },
+                        enabled = !isSigningIn && activity != null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = JudicialGold,
+                            contentColor = ChamberMidnight
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("google_sign_in_button")
+                    ) {
+                        if (isSigningIn) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = ChamberMidnight
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text("በGoogle መለያ ግባ (Sign in with Google)", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = { activity?.let(onSyncNowClick) },
+                        enabled = !isSyncing && activity != null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldTeal,
+                            contentColor = ChamberMidnight
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_drive_now_button")
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = ChamberMidnight
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        } else {
+                            Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text("አሁን ከGoogle Drive ጋር አመሳስል", fontWeight = FontWeight.Bold)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ራስ-ሰር Drive Sync",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Switch(
+                            checked = settings.autoDriveSync,
+                            onCheckedChange = onToggleAutoSync
+                        )
+                    }
+
+                    Text(
+                        text = "የመጨረሻ ማመሳሰል: $lastSyncFormatted",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedButton(
+                        onClick = onSignOutClick,
+                        border = BorderStroke(1.dp, CoralDanger.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("google_sign_out_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            tint = CoralDanger,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("ከGoogle መለያ ውጣ", color = CoralDanger)
+                    }
+                }
+
+                if (!syncStatus.isNullOrBlank()) {
+                    Text(
+                        text = syncStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if ("ስህተት" in syncStatus || "አልተሳካም" in syncStatus) CoralDanger else EmeraldTeal
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("ዝጋ")
             }
         }
     )

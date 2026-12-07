@@ -26,7 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brightness6
@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -76,13 +79,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AiModelOption
 import com.example.data.JudicialSettings
-import com.example.ui.theme.ChamberCard
 import com.example.ui.theme.ChamberInputBg
 import com.example.ui.theme.CoralDanger
+import com.example.ui.theme.DefendantBlue
 import com.example.ui.theme.EmeraldTeal
 import com.example.ui.theme.EmeraldTealTint
 import com.example.ui.theme.JudicialGold
@@ -92,10 +94,16 @@ import com.example.viewmodel.NavTab
 @Composable
 fun JudicialHeroHeader(
     archiveCount: Int,
+    firestoreSyncedCount: Int?,
+    firestoreError: String?,
     settings: JudicialSettings,
     isOnline: Boolean,
+    notificationsEnabled: Boolean,
+    isSyncingDrive: Boolean,
     isApiKeyPanelExpanded: Boolean,
     onToggleApiKeyPanel: () -> Unit,
+    onOpenDriveSyncDialog: () -> Unit,
+    onRequestNotifications: () -> Unit,
     onOpenSecuritySetup: () -> Unit,
     onLockNow: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -110,8 +118,22 @@ fun JudicialHeroHeader(
         "Firebase AI Logic (ዝግጁ)"
     }
 
+    val isSignedInGoogle = settings.googleEmail.isNotBlank()
+    val syncPillLabel = when {
+        isSyncingDrive -> "Drive በመመሳሰል ላይ..."
+        !isOnline -> "ከመስመር ውጭ (Offline)"
+        isSignedInGoogle && settings.lastDriveSyncTime > 0L -> "Drive ተመሳስሏል"
+        isSignedInGoogle -> "Google: ${settings.googleEmail.substringBefore("@")}"
+        else -> "Google Drive ግባ"
+    }
+    val firestorePillLabel = when {
+        firestoreError != null -> "Firestore ስህተት"
+        firestoreSyncedCount != null -> "Firestore: $firestoreSyncedCount መዝገብ"
+        else -> "Firestore በመጫን ላይ..."
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Hero Banner Card matching user layout
+        // Hero Banner Card
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -171,7 +193,11 @@ fun JudicialHeroHeader(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "የሐረሪ ክልል ከፍተኛ ፍርድ ቤት • $archiveCount ናሙናዎች",
+                            text = if (isSignedInGoogle) {
+                                "የሐረሪ ከ/ፍ/ቤት • ${settings.googleEmail}"
+                            } else {
+                                "የሐረሪ ክልል ከፍተኛ ፍርድ ቤት • $archiveCount ናሙናዎች"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -180,9 +206,22 @@ fun JudicialHeroHeader(
                     }
 
                     IconButton(
+                        onClick = onOpenDriveSyncDialog,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .testTag("header_google_account_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountCircle,
+                            contentDescription = "Google Account እና Drive Sync",
+                            tint = if (isSignedInGoogle) EmeraldTeal else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    IconButton(
                         onClick = onToggleTheme,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .testTag("toggle_theme_button")
                     ) {
                         Icon(
@@ -195,12 +234,16 @@ fun JudicialHeroHeader(
                     IconButton(
                         onClick = if (settings.lockEnabled) onLockNow else onOpenSecuritySetup,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .testTag("header_lock_button")
                     ) {
                         Icon(
-                            imageVector = if (settings.lockEnabled) Icons.Default.Lock else Icons.Default.LockOpen,
-                            contentDescription = if (settings.lockEnabled) "መተግበሪያውን ቆልፍ" else "መቆለፊያ አዘጋጅ",
+                            imageVector = if (settings.lockEnabled || settings.archiveLockEnabled) {
+                                Icons.Default.Lock
+                            } else {
+                                Icons.Default.LockOpen
+                            },
+                            contentDescription = "የመቆለፊያ ቅንብር",
                             tint = JudicialGold
                         )
                     }
@@ -216,12 +259,30 @@ fun JudicialHeroHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Sync status chip
+            // Firebase Firestore Cloud Sync chip
             StatusPillChip(
-                text = if (isOnline) "ተመሳስሏል (Synced)" else "ከመስመር ውጭ (Offline DB)",
-                icon = if (isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
-                accentColor = if (isOnline) EmeraldTeal else JudicialGold,
-                onClick = {}
+                text = firestorePillLabel,
+                icon = Icons.Default.CloudDone,
+                accentColor = if (firestoreError != null) CoralDanger else EmeraldTeal,
+                modifier = Modifier.testTag("firestore_sync_chip"),
+                onClick = onOpenDriveSyncDialog
+            )
+
+            // Google Account & Drive Sync chip
+            StatusPillChip(
+                text = syncPillLabel,
+                icon = when {
+                    isSyncingDrive -> Icons.Default.CloudSync
+                    !isOnline -> Icons.Default.CloudOff
+                    else -> Icons.Default.CloudDone
+                },
+                accentColor = when {
+                    !isOnline -> JudicialGold
+                    isSignedInGoogle -> EmeraldTeal
+                    else -> DefendantBlue
+                },
+                modifier = Modifier.testTag("google_drive_sync_chip"),
+                onClick = onOpenDriveSyncDialog
             )
 
             // API Key / Provider toggle chip
@@ -234,11 +295,20 @@ fun JudicialHeroHeader(
                 onClick = onToggleApiKeyPanel
             )
 
-            // Security Lock Settings chip
+            // Notification Permission & Status chip
             StatusPillChip(
-                text = if (settings.lockEnabled) "መቆለፊያ: ክፍት" else "መቆለፊያ: አዘጋጅ",
+                text = if (notificationsEnabled) "ማሳወቂያ: ንቁ" else "ማሳወቂያ: ፍቀድ",
+                icon = if (notificationsEnabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                accentColor = if (notificationsEnabled) EmeraldTeal else JudicialGold,
+                modifier = Modifier.testTag("notification_permission_chip"),
+                onClick = onRequestNotifications
+            )
+
+            // Security / Biometrics Lock Settings chip
+            StatusPillChip(
+                text = if (settings.archiveLockEnabled) "Archive Lock: ንቁ" else "መቆለፊያ: አዘጋጅ",
                 icon = Icons.Default.Lock,
-                accentColor = if (settings.lockEnabled) JudicialGold else EmeraldTeal,
+                accentColor = if (settings.archiveLockEnabled) JudicialGold else DefendantBlue,
                 modifier = Modifier.testTag("security_chip"),
                 onClick = onOpenSecuritySetup
             )
@@ -249,7 +319,7 @@ fun JudicialHeroHeader(
                     text = selectedModel.modelId,
                     icon = Icons.Default.AutoAwesome,
                     trailingIcon = Icons.Default.ExpandMore,
-                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    accentColor = DefendantBlue,
                     modifier = Modifier.testTag("model_selector_chip"),
                     onClick = { modelMenuExpanded = true }
                 )
@@ -400,7 +470,7 @@ fun ExpandableApiKeyCard(
                 }
 
                 Text(
-                    text = "Firebase AI Logic ያለ API Key በቀጥታ ይሠራል። የራስዎን Google AI Studio API Key መጠቀም ከፈለጉ (ለምሳሌ ለተጨማሪ ኮታ) እዚህ Paste አድርገው 'አስቀምጥ እና ሞክር' ይጫኑ።",
+                    text = "Firebase AI Logic ያለ API Key በቀጥታ ይሠራል። የራስዎን Google AI Studio API Key መጠቀም ከፈለጉ እዚህ Paste አድርገው 'አስቀምጥ እና ሞክር' ይጫኑ።",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -529,7 +599,7 @@ fun ExpandableApiKeyCard(
 fun DualNavigationMenuRow(
     activeTab: NavTab,
     archiveCount: Int,
-    lockEnabled: Boolean,
+    archiveLockEnabled: Boolean,
     onSelectTab: (NavTab) -> Unit
 ) {
     Row(
@@ -616,10 +686,10 @@ fun DualNavigationMenuRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (lockEnabled) {
+                        if (archiveLockEnabled) {
                             Icon(
                                 imageVector = Icons.Default.Lock,
-                                contentDescription = null,
+                                contentDescription = "Archive በባዮሜትሪክ የተጠበቀ",
                                 tint = JudicialGold,
                                 modifier = Modifier.size(13.dp)
                             )

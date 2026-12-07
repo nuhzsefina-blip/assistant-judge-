@@ -10,6 +10,12 @@ class JudicialRepository(private val caseDao: CaseDao) {
 
     suspend fun getCaseById(id: String): CaseEntity? = caseDao.getCaseById(id)
 
+    suspend fun getAllCasesOnce(): List<CaseEntity> = caseDao.getAllCasesOnce()
+
+    suspend fun upsertCases(items: List<CaseEntity>) {
+        items.forEach { caseDao.upsertCase(it) }
+    }
+
     suspend fun saveCase(entity: CaseEntity) {
         caseDao.upsertCase(entity.copy(updatedAt = System.currentTimeMillis()))
     }

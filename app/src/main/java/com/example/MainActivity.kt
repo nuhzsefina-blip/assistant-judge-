@@ -1,12 +1,17 @@
 package com.example
 
+import android.Manifest
+import android.app.Activity
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,8 +38,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,24 +50,47 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.configureAppCheck
 import com.example.data.CaseType
+import com.example.data.FirestoreJudicialRepository
+import com.example.data.JudicialDatabase
+import com.example.data.JudicialRepository
+import com.example.data.SettingsRepository
 import com.example.data.ThemeMode
 import com.example.ui.components.DualNavigationMenuRow
 import com.example.ui.components.ExpandableApiKeyCard
 import com.example.ui.components.JudicialHeroHeader
 import com.example.ui.screens.ArchivesScreen
+import com.example.ui.screens.GoogleDriveSyncDialog
+import com.example.ui.screens.JudicialAuthScreen
 import com.example.ui.screens.JudicialLockOverlay
 import com.example.ui.screens.SecuritySetupDialog
 import com.example.ui.screens.WorkspaceScreen
+import com.example.ui.screens.signOutFirebaseAndCredentials
 import com.example.ui.theme.JudicialAssistantTheme
 import com.example.ui.theme.JudicialGold
+import com.example.util.JudicialNotificationHelper
+import com.example.viewmodel.CloudUiState
+import com.example.viewmodel.FirestoreSyncViewModel
 import com.example.viewmodel.JudicialViewModel
 import com.example.viewmodel.NavTab
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -73,24 +103,109 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            val viewModel: JudicialViewModel = viewModel()
-            val settings by viewModel.settings.collectAsStateWithLifecycle()
-
-            val useDarkTheme = when (settings.themeMode) {
-                ThemeMode.DARK -> true
-                ThemeMode.LIGHT -> false
-                ThemeMode.SYSTEM -> true // Default to dark judicial chamber aesthetic unless user toggles light
-            }
-
-            JudicialAssistantTheme(darkTheme = useDarkTheme) {
-                JudicialAssistantApp(viewModel = viewModel)
+            JudicialAssistantTheme(darkTheme = true) {
+                AppNavigation()
             }
         }
     }
 }
 
+private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        trySend(firebaseAuth.currentUser)
+    }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
+
 @Composable
-fun JudicialAssistantApp(viewModel: JudicialViewModel) {
+fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        JudicialAuthScreen(
+            onAuthSuccess = {
+                // AuthStateListener updates currentUser reactively
+            }
+        )
+    } else {
+        val uid = user.uid
+        key(uid) {
+            AuthenticatedJudicialRoot(
+                currentUserId = uid,
+                userEmail = user.email.orEmpty(),
+                userDisplayName = user.displayName.orEmpty()
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedJudicialRoot(
+    currentUserId: String,
+    userEmail: String,
+    userDisplayName: String
+) {
+    val viewModel: JudicialViewModel = viewModel(key = "workspace_$currentUserId")
+    val firestoreViewModel: FirestoreSyncViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                FirestoreSyncViewModel(
+                    cloudRepo = FirestoreJudicialRepository(db),
+                    localRepo = JudicialRepository(JudicialDatabase.getInstance(app).caseDao()),
+                    settingsRepo = SettingsRepository(app),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
+    LaunchedEffect(currentUserId, userEmail, userDisplayName) {
+        if (userEmail.isNotBlank()) {
+            viewModel.syncSignedInAccount(userEmail, userDisplayName)
+        }
+    }
+
+    DisposableEffect(firestoreViewModel) {
+        viewModel.attachCloudSyncHooks(
+            onUpsert = firestoreViewModel::pushCaseToFirestore,
+            onDelete = firestoreViewModel::deleteCaseFromFirestore
+        )
+        onDispose {
+            viewModel.attachCloudSyncHooks(null, null)
+        }
+    }
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val useDarkTheme = when (settings.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> true
+    }
+
+    JudicialAssistantTheme(darkTheme = useDarkTheme) {
+        JudicialAssistantApp(
+            viewModel = viewModel,
+            firestoreViewModel = firestoreViewModel
+        )
+    }
+}
+
+@Composable
+fun JudicialAssistantApp(
+    viewModel: JudicialViewModel,
+    firestoreViewModel: FirestoreSyncViewModel
+) {
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
     val generationStatus by viewModel.generationStatus.collectAsStateWithLifecycle()
@@ -102,10 +217,63 @@ fun JudicialAssistantApp(viewModel: JudicialViewModel) {
     val isImporting by viewModel.isImportingArchive.collectAsStateWithLifecycle()
     val importStatus by viewModel.archiveUploadStatus.collectAsStateWithLifecycle()
     val isLocked by viewModel.isLocked.collectAsStateWithLifecycle()
+    val isArchiveUnlocked by viewModel.isArchiveUnlocked.collectAsStateWithLifecycle()
+    val isSigningInGoogle by viewModel.isSigningInGoogle.collectAsStateWithLifecycle()
+    val isSyncingDrive by viewModel.isSyncingDrive.collectAsStateWithLifecycle()
+    val driveSyncStatus by viewModel.driveSyncStatus.collectAsStateWithLifecycle()
+    val pendingDriveConsent by viewModel.pendingDriveConsentIntent.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+
+    val cloudCasesState by firestoreViewModel.cloudCasesState.collectAsStateWithLifecycle()
+    val isSyncingFirestore by firestoreViewModel.isSyncing.collectAsStateWithLifecycle()
+    val firestoreStatus by firestoreViewModel.lastSyncStatus.collectAsStateWithLifecycle()
+
+    val firestoreSyncedCount = (cloudCasesState as? CloudUiState.Success)?.data?.size
+    val firestoreError = (cloudCasesState as? CloudUiState.Error)?.message
 
     var isApiKeyPanelExpanded by rememberSaveable { mutableStateOf(false) }
     var showSecuritySetupDialog by remember { mutableStateOf(false) }
+    var showDriveSyncDialog by remember { mutableStateOf(false) }
+    var notificationsEnabled by remember {
+        mutableStateOf(JudicialNotificationHelper.hasNotificationPermission(context))
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsEnabled = granted || JudicialNotificationHelper.hasNotificationPermission(context)
+        if (notificationsEnabled) {
+            JudicialNotificationHelper.notifyPermissionEnabled(context)
+            viewModel.showToast("ማሳወቂያዎች (Notifications) ተፈቅደዋል።")
+        } else {
+            viewModel.showToast("የማሳወቂያ ፈቃድ አልተሰጠም፤ ከስልኩ ቅንብር መፍቀድ ይችላሉ።")
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !JudicialNotificationHelper.hasNotificationPermission(context)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onDriveConsentResult(
+            resultOk = result.resultCode == Activity.RESULT_OK,
+            data = result.data
+        )
+    }
+
+    LaunchedEffect(pendingDriveConsent) {
+        val pending = pendingDriveConsent
+        if (pending != null) {
+            viewModel.clearPendingDriveConsent()
+            driveConsentLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+        }
+    }
 
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -147,10 +315,26 @@ fun JudicialAssistantApp(viewModel: JudicialViewModel) {
                 ) {
                     JudicialHeroHeader(
                         archiveCount = archivedCases.size,
+                        firestoreSyncedCount = firestoreSyncedCount,
+                        firestoreError = firestoreError,
                         settings = settings,
                         isOnline = isOnline,
+                        notificationsEnabled = notificationsEnabled,
+                        isSyncingDrive = isSyncingDrive,
                         isApiKeyPanelExpanded = isApiKeyPanelExpanded,
                         onToggleApiKeyPanel = { isApiKeyPanelExpanded = !isApiKeyPanelExpanded },
+                        onOpenDriveSyncDialog = { showDriveSyncDialog = true },
+                        onRequestNotifications = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !JudicialNotificationHelper.hasNotificationPermission(context)
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                notificationsEnabled = JudicialNotificationHelper.hasNotificationPermission(context)
+                                JudicialNotificationHelper.notifyPermissionEnabled(context)
+                                viewModel.showToast("ማሳወቂያዎች ንቁ ናቸው።")
+                            }
+                        },
                         onOpenSecuritySetup = { showSecuritySetupDialog = true },
                         onLockNow = { viewModel.lockNow() },
                         onToggleTheme = { viewModel.toggleThemeMode() },
@@ -172,7 +356,7 @@ fun JudicialAssistantApp(viewModel: JudicialViewModel) {
                     DualNavigationMenuRow(
                         activeTab = activeTab,
                         archiveCount = archivedCases.size,
-                        lockEnabled = settings.lockEnabled,
+                        archiveLockEnabled = settings.archiveLockEnabled,
                         onSelectTab = { tab ->
                             viewModel.selectTab(tab)
                         }
@@ -217,6 +401,13 @@ fun JudicialAssistantApp(viewModel: JudicialViewModel) {
                                 archivedCases = archivedCases,
                                 isImporting = isImporting,
                                 importStatus = importStatus,
+                                archiveLockEnabled = settings.archiveLockEnabled,
+                                isArchiveUnlocked = isArchiveUnlocked,
+                                hasPasscodeConfigured = settings.passcodeHash.isNotBlank(),
+                                onVerifyArchivePin = viewModel::unlockArchiveWithPasscode,
+                                onArchiveBiometricSuccess = viewModel::unlockArchiveWithBiometric,
+                                onDisableArchiveLockFallback = viewModel::disableArchiveLockFallback,
+                                onLockArchiveNow = viewModel::lockArchiveNow,
                                 onImportFiles = viewModel::importArchiveFiles,
                                 onAddPastedCase = viewModel::addPastedArchiveCase,
                                 onToggleStyleReference = viewModel::toggleArchiveStyleReference,
@@ -233,11 +424,11 @@ fun JudicialAssistantApp(viewModel: JudicialViewModel) {
                         }
                     }
 
-                    // Bottom Navigation & Scroll-to-Top Footer (matching Screenshot 2)
+                    // Bottom Navigation & Scroll-to-Top Footer
                     DualNavigationMenuRow(
                         activeTab = activeTab,
                         archiveCount = archivedCases.size,
-                        lockEnabled = settings.lockEnabled,
+                        archiveLockEnabled = settings.archiveLockEnabled,
                         onSelectTab = { tab ->
                             viewModel.selectTab(tab)
                             scope.launch { scrollState.animateScrollTo(0) }
@@ -302,10 +493,36 @@ fun JudicialAssistantApp(viewModel: JudicialViewModel) {
 
     if (showSecuritySetupDialog) {
         SecuritySetupDialog(
-            isLockEnabled = settings.lockEnabled,
-            onEnableLock = viewModel::enableLockWithPasscode,
-            onDisableLock = viewModel::disableLockAndUnlock,
+            isAppLockEnabled = settings.lockEnabled,
+            isArchiveLockEnabled = settings.archiveLockEnabled,
+            hasExistingPin = settings.passcodeHash.isNotBlank(),
+            onSaveSecurity = viewModel::saveSecuritySettings,
+            onDisableAllLocks = viewModel::disableLockAndUnlock,
             onDismiss = { showSecuritySetupDialog = false }
+        )
+    }
+
+    if (showDriveSyncDialog) {
+        GoogleDriveSyncDialog(
+            settings = settings,
+            isSigningIn = isSigningInGoogle,
+            isSyncing = isSyncingDrive,
+            isSyncingFirestore = isSyncingFirestore,
+            firestoreSyncedCount = firestoreSyncedCount,
+            firestoreError = firestoreError,
+            firestoreStatus = firestoreStatus,
+            syncStatus = driveSyncStatus,
+            onSignInClick = viewModel::signInWithGoogle,
+            onSyncNowClick = viewModel::syncWithGoogleDrive,
+            onSyncFirestoreNow = firestoreViewModel::syncAllNow,
+            onSignOutClick = {
+                showDriveSyncDialog = false
+                signOutFirebaseAndCredentials(credentialManager, scope) {
+                    viewModel.onSignedOutLocally()
+                }
+            },
+            onToggleAutoSync = viewModel::setAutoDriveSync,
+            onDismiss = { showDriveSyncDialog = false }
         )
     }
 }

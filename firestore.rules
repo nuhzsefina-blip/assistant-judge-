@@ -1,0 +1,103 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCaseType(value) {
+      return value is string && value in ['APPEAL', 'DIRECT', 'RULING'];
+    }
+
+    function isValidGrade(value) {
+      return value is string && value in ['NONE', 'LOW', 'GOOD', 'EXCELLENT'];
+    }
+
+    function isValidCloudCase(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.fileNumber is string && data.fileNumber.size() <= 200 &&
+        data.ethiopianDate is string && data.ethiopianDate.size() <= 100 &&
+        isValidCaseType(data.caseType) &&
+        data.judgesText is string && data.judgesText.size() <= 500 &&
+        data.plaintiffLabel is string && data.plaintiffLabel.size() <= 20000 &&
+        data.defendantLabel is string && data.defendantLabel.size() <= 20000 &&
+        data.judgeDirection is string && data.judgeDirection.size() <= 10000 &&
+        data.step1ExtractionText is string && data.step1ExtractionText.size() <= 80000 &&
+        data.draftText is string && data.draftText.size() <= 150000 &&
+        isValidGrade(data.grade) &&
+        data.chatHistory is list && data.chatHistory.size() <= 50 &&
+        (data.chatHistory.size() == 0 || (
+          data.chatHistory[0] is map &&
+          data.chatHistory[0].role is string &&
+          data.chatHistory[0].role.size() <= 20 &&
+          data.chatHistory[0].content is string &&
+          data.chatHistory[0].content.size() <= 10000
+        )) &&
+        data.archived is bool &&
+        data.styleReference is bool &&
+        data.sourceFormat is string && data.sourceFormat.size() <= 40 &&
+        data.localUpdatedAtMs is int && data.localUpdatedAtMs >= 0 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/cases/{caseId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(caseId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(caseId) &&
+        incoming().keys().hasAll([
+          'userId', 'fileNumber', 'ethiopianDate', 'caseType', 'judgesText',
+          'plaintiffLabel', 'defendantLabel', 'judgeDirection', 'step1ExtractionText',
+          'draftText', 'grade', 'chatHistory', 'archived', 'styleReference',
+          'sourceFormat', 'localUpdatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'fileNumber', 'ethiopianDate', 'caseType', 'judgesText',
+          'plaintiffLabel', 'defendantLabel', 'judgeDirection', 'step1ExtractionText',
+          'draftText', 'grade', 'chatHistory', 'archived', 'styleReference',
+          'sourceFormat', 'localUpdatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidCloudCase(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(caseId) &&
+        isValidCloudCase(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fileNumber', 'ethiopianDate', 'caseType', 'judgesText',
+          'plaintiffLabel', 'defendantLabel', 'judgeDirection', 'step1ExtractionText',
+          'draftText', 'grade', 'chatHistory', 'archived', 'styleReference',
+          'sourceFormat', 'localUpdatedAtMs', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(caseId);
+    }
+  }
+}

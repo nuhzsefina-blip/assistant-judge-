@@ -1,6 +1,9 @@
 package com.example.viewmodel
 
+import android.app.Activity
 import android.app.Application
+import android.app.PendingIntent
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -16,11 +19,14 @@ import com.example.data.JudicialSettings
 import com.example.data.RefinementMessage
 import com.example.data.SettingsRepository
 import com.example.data.ThemeMode
+import com.example.sync.DriveAuthOutcome
+import com.example.sync.GoogleDriveSyncService
 import com.example.util.ConnectivityObserver
 import com.example.util.DocumentImporter
 import com.example.util.EthiopianCalendarHelper
 import com.example.util.ImageProcessor
 import com.example.util.ImportedDocumentResult
+import com.example.util.JudicialNotificationHelper
 import com.example.util.JudicialPdfExporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -73,6 +79,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     private val repository = JudicialRepository(db.caseDao())
     private val settingsRepository = SettingsRepository(appContext)
     private val aiEngine = JudicialAiEngine()
+    private val driveSyncService = GoogleDriveSyncService(appContext)
 
     val settings: StateFlow<JudicialSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, JudicialSettings())
@@ -81,9 +88,6 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val archivedCases: StateFlow<List<CaseEntity>> = repository.archivedCases
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val workspaceHistory: StateFlow<List<CaseEntity>> = repository.workspaceCases
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _activeTab = MutableStateFlow(NavTab.WORKSPACE)
@@ -110,23 +114,64 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     private val _isLocked = MutableStateFlow(false)
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
+    private val _isArchiveUnlocked = MutableStateFlow(false)
+    val isArchiveUnlocked: StateFlow<Boolean> = _isArchiveUnlocked.asStateFlow()
+
+    private val _isSigningInGoogle = MutableStateFlow(false)
+    val isSigningInGoogle: StateFlow<Boolean> = _isSigningInGoogle.asStateFlow()
+
+    private val _isSyncingDrive = MutableStateFlow(false)
+    val isSyncingDrive: StateFlow<Boolean> = _isSyncingDrive.asStateFlow()
+
+    private val _driveSyncStatus = MutableStateFlow<String?>(null)
+    val driveSyncStatus: StateFlow<String?> = _driveSyncStatus.asStateFlow()
+
+    private val _pendingDriveConsentIntent = MutableStateFlow<PendingIntent?>(null)
+    val pendingDriveConsentIntent: StateFlow<PendingIntent?> = _pendingDriveConsentIntent.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     private var activeGenerationJob: Job? = null
+    private var onCloudUpsert: ((CaseEntity) -> Unit)? = null
+    private var onCloudDelete: ((String) -> Unit)? = null
 
     init {
+        JudicialNotificationHelper.ensureChannel(appContext)
         viewModelScope.launch {
             val loadedSettings = settingsRepository.settingsFlow.first()
             if (loadedSettings.lockEnabled) {
                 _isLocked.value = true
             }
+            _isArchiveUnlocked.value = !loadedSettings.archiveLockEnabled
+
             if (loadedSettings.activeCaseId.isNotBlank()) {
                 val existing = repository.getCaseById(loadedSettings.activeCaseId)
                 if (existing != null && !existing.isArchived) {
                     loadWorkspaceFromEntity(existing)
                 }
             }
+        }
+    }
+
+    fun attachCloudSyncHooks(
+        onUpsert: ((CaseEntity) -> Unit)?,
+        onDelete: ((String) -> Unit)?
+    ) {
+        onCloudUpsert = onUpsert
+        onCloudDelete = onDelete
+    }
+
+    fun syncSignedInAccount(email: String, displayName: String) {
+        viewModelScope.launch {
+            settingsRepository.setGoogleAccount(email, displayName)
+        }
+    }
+
+    fun onSignedOutLocally() {
+        viewModelScope.launch {
+            settingsRepository.setGoogleAccount("", "")
+            _driveSyncStatus.value = "ከGoogle መለያ ወጥተዋል።"
         }
     }
 
@@ -268,9 +313,11 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 isStyleReference = current.grade == DraftGrade.EXCELLENT,
                 sourceFormat = "WORKSPACE"
             )
-            repository.saveCase(archiveEntity)
+            val savedArchive = archiveEntity.copy(updatedAt = System.currentTimeMillis())
+            repository.saveCase(savedArchive)
+            onCloudUpsert?.invoke(savedArchive)
             updateWorkspace { it.copy(isSavedToArchive = true) }
-            _toastMessage.value = "መዝገቡ በማህደር (Archives) ውስጥ ተቀምጧል።"
+            _toastMessage.value = "መዝገቡ በማህደር (Archives) እና በFirestore ተቀምጧል።"
         }
     }
 
@@ -295,7 +342,6 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             val useCustomKey = currentSettings.useCustomApiKey
 
             try {
-                // STEP 1: Deep Case Extraction & Issue Framing
                 _generationStatus.value = GenerationStatus.RunningStep1(
                     progressLabel = "ደረጃ 1/2፡ ፎቶዎችን ማንበብ፣ ፍሬ ነገር ማውጣት እና ጭብጥ መቅረጽ..."
                 )
@@ -336,7 +382,6 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
                 updateWorkspace { it.copy(step1Extraction = step1Result) }
 
-                // STEP 2: Retrieve Archive Style References & Deep Judgment Drafting
                 _generationStatus.value = GenerationStatus.RunningStep2(
                     progressLabel = "ደረጃ 2/2፡ ከማህደር ስልት በመማር ጥልቅ የሕግ ትንተናና ውሳኔ በማዘጋጀት ላይ..."
                 )
@@ -379,6 +424,11 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 }
                 _generationStatus.value = GenerationStatus.Idle
                 _toastMessage.value = "የውሳኔ/ብይን ረቂቅ በጥልቀት ተዘጋጅቷል።"
+                JudicialNotificationHelper.notifyJudgmentReady(
+                    context = appContext,
+                    fileNumber = state.fileNumber,
+                    caseTypeLabel = state.caseType.amharicLabel
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -467,16 +517,6 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun cyclePreferredModel() {
-        viewModelScope.launch {
-            val current = AiModelOption.fromModelId(settings.value.preferredModelId)
-            val options = AiModelOption.entries
-            val next = options[(options.indexOf(current) + 1) % options.size]
-            settingsRepository.setPreferredModel(next.modelId)
-            _toastMessage.value = "ሞዴል ተመርጧል፡ ${next.displayLabel}"
-        }
-    }
-
     fun selectPreferredModel(option: AiModelOption) {
         viewModelScope.launch {
             settingsRepository.setPreferredModel(option.modelId)
@@ -492,6 +532,118 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 ThemeMode.LIGHT -> ThemeMode.DARK
             }
             settingsRepository.setThemeMode(next)
+        }
+    }
+
+    // Google Account & Google Drive Sync Actions
+    fun signInWithGoogle(activity: Activity) {
+        viewModelScope.launch {
+            _isSigningInGoogle.value = true
+            val result = driveSyncService.signInInteractive(activity)
+            result.fold(
+                onSuccess = { user ->
+                    settingsRepository.setGoogleAccount(user.email, user.displayName)
+                    _driveSyncStatus.value = "በ ${user.email} ገብተዋል"
+                    _toastMessage.value = "በGoogle መለያ (${user.email}) ገብተዋል።"
+                    _isSigningInGoogle.value = false
+                    syncWithGoogleDrive(activity)
+                },
+                onFailure = { err ->
+                    _driveSyncStatus.value = err.message
+                    _toastMessage.value = err.message ?: "በGoogle መግባት አልተቻለም።"
+                    _isSigningInGoogle.value = false
+                }
+            )
+        }
+    }
+
+    fun signOutGoogle() {
+        viewModelScope.launch {
+            driveSyncService.signOut()
+            settingsRepository.setGoogleAccount("", "")
+            _driveSyncStatus.value = "ከGoogle መለያ ወጥተዋል።"
+            _toastMessage.value = "ከGoogle መለያ ወጥተዋል።"
+        }
+    }
+
+    fun syncWithGoogleDrive(activity: Activity) {
+        viewModelScope.launch {
+            _isSyncingDrive.value = true
+            _driveSyncStatus.value = "Google Drive ፈቃድ እየተረጋገጠ ነው..."
+            try {
+                when (val outcome = driveSyncService.authorizeDriveAccess(activity)) {
+                    is DriveAuthOutcome.Authorized -> {
+                        performDriveSyncWithToken(outcome.accessToken)
+                    }
+                    is DriveAuthOutcome.NeedsUserConsent -> {
+                        _pendingDriveConsentIntent.value = outcome.pendingIntent
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Drive authorization failed", e)
+                _driveSyncStatus.value = "የDrive ፈቃድ ስህተት፡ ${e.localizedMessage}"
+                _isSyncingDrive.value = false
+            }
+        }
+    }
+
+    fun clearPendingDriveConsent() {
+        _pendingDriveConsentIntent.value = null
+    }
+
+    fun onDriveConsentResult(resultOk: Boolean, data: Intent?) {
+        _pendingDriveConsentIntent.value = null
+        if (!resultOk || data == null) {
+            _isSyncingDrive.value = false
+            _driveSyncStatus.value = "የGoogle Drive ፈቃድ ተሰርዟል።"
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val token = driveSyncService.extractTokenFromConsentResult(data)
+                if (token.isNullOrBlank()) {
+                    _driveSyncStatus.value = "የGoogle Drive Token ማግኘት አልተቻለም።"
+                    _isSyncingDrive.value = false
+                } else {
+                    performDriveSyncWithToken(token)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed extracting Drive consent token", e)
+                _driveSyncStatus.value = "የDrive ስህተት፡ ${e.localizedMessage}"
+                _isSyncingDrive.value = false
+            }
+        }
+    }
+
+    private suspend fun performDriveSyncWithToken(accessToken: String) {
+        try {
+            _driveSyncStatus.value = "መዝገቦች ከGoogle Drive ጋር እየተመሳሰሉ ነው..."
+            val localCases = repository.getAllCasesOnce()
+            val report = driveSyncService.syncCasesWithDrive(accessToken, localCases)
+            repository.upsertCases(report.mergedCases)
+            settingsRepository.setLastDriveSyncTime(System.currentTimeMillis())
+
+            val summary = "ተመሳስሏል • ${report.uploadedCount} መዝገቦች በDrive ተቀምጠዋል" +
+                if (report.downloadedCount > 0) " (${report.downloadedCount} አዲስ ከDrive ወርደዋል)" else ""
+            _driveSyncStatus.value = summary
+            _toastMessage.value = summary
+            JudicialNotificationHelper.notifyDriveSyncComplete(appContext, report.uploadedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Google Drive sync failed", e)
+            _driveSyncStatus.value = "የDrive ማመሳሰል አልተሳካም፡ ${e.localizedMessage}"
+            _toastMessage.value = "የDrive ማመሳሰል አልተሳካም።"
+        } finally {
+            _isSyncingDrive.value = false
+        }
+    }
+
+    fun setAutoDriveSync(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAutoDriveSync(enabled)
         }
     }
 
@@ -587,7 +739,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 isStyleReference = markAsStyleRef,
                 sourceFormat = "PASTE"
             )
-            repository.saveCase(entity)
+            val saved = entity.copy(updatedAt = System.currentTimeMillis())
+            repository.saveCase(saved)
+            onCloudUpsert?.invoke(saved)
             _toastMessage.value = "ጽሁፉ በማህደር ውስጥ ተቀምጧል።"
         }
     }
@@ -595,22 +749,24 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     fun toggleArchiveStyleReference(entity: CaseEntity) {
         viewModelScope.launch {
             val nextRef = !entity.isStyleReference
-            repository.saveCase(
-                entity.copy(
-                    isStyleReference = nextRef,
-                    grade = if (nextRef && entity.grade == DraftGrade.NONE.name) {
-                        DraftGrade.EXCELLENT.name
-                    } else {
-                        entity.grade
-                    }
-                )
+            val updated = entity.copy(
+                isStyleReference = nextRef,
+                grade = if (nextRef && entity.grade == DraftGrade.NONE.name) {
+                    DraftGrade.EXCELLENT.name
+                } else {
+                    entity.grade
+                },
+                updatedAt = System.currentTimeMillis()
             )
+            repository.saveCase(updated)
+            onCloudUpsert?.invoke(updated)
         }
     }
 
     fun deleteArchiveItem(id: String) {
         viewModelScope.launch {
             repository.deleteCase(id)
+            onCloudDelete?.invoke(id)
             _toastMessage.value = "ከማህደር ተሰርዟል።"
         }
     }
@@ -664,9 +820,17 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // Security Lock Controls
+    // App & Archive Biometric/Passcode Lock Controls
     fun lockNow() {
         _isLocked.value = true
+        if (settings.value.archiveLockEnabled) {
+            _isArchiveUnlocked.value = false
+        }
+    }
+
+    fun lockArchiveNow() {
+        _isArchiveUnlocked.value = false
+        _toastMessage.value = "ማህደር (Archives) በባዮሜትሪክ ተቆልፏል።"
     }
 
     fun unlockWithPasscode(passcode: String): Boolean {
@@ -678,22 +842,68 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         return ok
     }
 
+    fun unlockArchiveWithPasscode(passcode: String): Boolean {
+        val storedHash = settings.value.passcodeHash
+        val ok = settingsRepository.verifyPasscode(passcode, storedHash)
+        if (ok) {
+            _isArchiveUnlocked.value = true
+        }
+        return ok
+    }
+
     fun unlockWithBiometric() {
         _isLocked.value = false
     }
 
-    fun enableLockWithPasscode(passcode: String) {
+    fun unlockArchiveWithBiometric() {
+        _isArchiveUnlocked.value = true
+    }
+
+    fun saveSecuritySettings(
+        appLockEnabled: Boolean,
+        archiveLockEnabled: Boolean,
+        newPasscode: String?
+    ) {
         viewModelScope.launch {
-            settingsRepository.setSecurityLock(enabled = true, passcode = passcode)
-            _toastMessage.value = "የመሣሪያ መቆለፊያ (PIN + Biometric) ተከፍቷል።"
+            settingsRepository.setSecurityLock(
+                appLockEnabled = appLockEnabled,
+                archiveLockEnabled = archiveLockEnabled,
+                passcode = newPasscode
+            )
+            if (!archiveLockEnabled) {
+                _isArchiveUnlocked.value = true
+            }
+            _toastMessage.value = when {
+                appLockEnabled && archiveLockEnabled -> "የመተግበሪያ እና የማህደር ባዮሜትሪክ መቆለፊያ ተቀምጧል።"
+                archiveLockEnabled -> "የማህደር (Archive) ባዮሜትሪክ መቆለፊያ ተከፍቷል።"
+                appLockEnabled -> "የመተግበሪያ መቆለፊያ ተከፍቷል።"
+                else -> "መቆለፊያዎች ተነስተዋል።"
+            }
         }
     }
 
     fun disableLockAndUnlock() {
         viewModelScope.launch {
-            settingsRepository.setSecurityLock(enabled = false, passcode = null)
+            settingsRepository.setSecurityLock(
+                appLockEnabled = false,
+                archiveLockEnabled = false,
+                passcode = null
+            )
             _isLocked.value = false
+            _isArchiveUnlocked.value = true
             _toastMessage.value = "መቆለፊያው ተነስቷል።"
+        }
+    }
+
+    fun disableArchiveLockFallback() {
+        viewModelScope.launch {
+            settingsRepository.setSecurityLock(
+                appLockEnabled = settings.value.lockEnabled,
+                archiveLockEnabled = false,
+                passcode = null
+            )
+            _isArchiveUnlocked.value = true
+            _toastMessage.value = "የማህደር መቆለፊያ ተነስቷል።"
         }
     }
 
@@ -718,7 +928,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             isStyleReference = true,
             sourceFormat = format
         )
-        repository.saveCase(entity)
+        val saved = entity.copy(updatedAt = System.currentTimeMillis())
+        repository.saveCase(saved)
+        onCloudUpsert?.invoke(saved)
     }
 
     private fun extractFileNumberHeuristic(text: String): String {
@@ -735,7 +947,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
     private fun persistWorkspace(state: WorkspaceUiState) {
         viewModelScope.launch {
-            repository.saveCase(toEntity(state))
+            val saved = toEntity(state).copy(updatedAt = System.currentTimeMillis())
+            repository.saveCase(saved)
+            onCloudUpsert?.invoke(saved)
             settingsRepository.setActiveCaseId(state.caseId)
         }
     }

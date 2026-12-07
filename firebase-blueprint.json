@@ -1,0 +1,115 @@
+{
+  "entities": {
+    "CloudCase": {
+      "title": "CloudCase",
+      "description": "A judicial case workspace or archived judgment record synced for an authenticated judge.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID owning this judicial record."
+        },
+        "fileNumber": {
+          "type": "string",
+          "description": "Court file number (የመ/ቁ)."
+        },
+        "ethiopianDate": {
+          "type": "string",
+          "description": "Ethiopian calendar date of the case or decision."
+        },
+        "caseType": {
+          "type": "string",
+          "enum": ["APPEAL", "DIRECT", "RULING"],
+          "description": "Judicial decision category (Appeal, Direct, or Ruling)."
+        },
+        "judgesText": {
+          "type": "string",
+          "description": "Presiding judge or panel names."
+        },
+        "plaintiffLabel": {
+          "type": "string",
+          "description": "Plaintiff or appellant summary notes."
+        },
+        "defendantLabel": {
+          "type": "string",
+          "description": "Defendant or respondent summary notes."
+        },
+        "judgeDirection": {
+          "type": "string",
+          "description": "Preliminary direction or focus points provided by the judge."
+        },
+        "step1ExtractionText": {
+          "type": "string",
+          "description": "Structured Step 1 factual extraction and framed issues (ጭብጦች)."
+        },
+        "draftText": {
+          "type": "string",
+          "description": "Full Step 2 Amharic judicial decision or ruling draft."
+        },
+        "grade": {
+          "type": "string",
+          "enum": ["NONE", "LOW", "GOOD", "EXCELLENT"],
+          "description": "Quality rating used for archive style-reference selection."
+        },
+        "chatHistory": {
+          "type": "array",
+          "description": "Bounded list of interactive draft refinement messages."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the record is saved in Archives."
+        },
+        "styleReference": {
+          "type": "boolean",
+          "description": "Whether the archived judgment is used as a style reference exemplar."
+        },
+        "sourceFormat": {
+          "type": "string",
+          "description": "Origin of the record (WORKSPACE, TXT, DOCX, PDF, PASTE, DRIVE_SYNC)."
+        },
+        "localUpdatedAtMs": {
+          "type": "integer",
+          "description": "Client modification timestamp in epoch milliseconds for offline merge resolution."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp submitted via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp submitted via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "fileNumber",
+        "ethiopianDate",
+        "caseType",
+        "judgesText",
+        "plaintiffLabel",
+        "defendantLabel",
+        "judgeDirection",
+        "step1ExtractionText",
+        "draftText",
+        "grade",
+        "chatHistory",
+        "archived",
+        "styleReference",
+        "sourceFormat",
+        "localUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/cases/{caseId}": {
+      "schema": {
+        "$ref": "#/entities/CloudCase"
+      },
+      "description": "User-scoped judicial cases and archived decisions owned by userId."
+    }
+  }
+}
