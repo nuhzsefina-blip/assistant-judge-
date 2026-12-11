@@ -155,6 +155,7 @@ fun WorkspaceScreen(
     onSaveToArchive: () -> Unit,
     onExportPdf: () -> Unit,
     onSendRefinement: (String) -> Unit,
+    onOpenDocViewer: (DocViewerPayload) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -290,6 +291,7 @@ fun WorkspaceScreen(
                         onRunTriageClick = onRunTriageClick,
                         onApplyTriageCaseType = onApplyTriageCaseType,
                         onZoomImage = { path, title -> zoomImagePath = path to title },
+                        onOpenDocViewer = onOpenDocViewer,
                         onRunStep1Click = onRunStep1Click,
                         onStartDraftingClick = onStartDraftingClick
                     )
@@ -381,6 +383,7 @@ fun WorkspaceScreen(
                     onRunTriageClick = onRunTriageClick,
                     onApplyTriageCaseType = onApplyTriageCaseType,
                     onZoomImage = { path, title -> zoomImagePath = path to title },
+                    onOpenDocViewer = onOpenDocViewer,
                     onRunStep1Click = onRunStep1Click,
                     onStartDraftingClick = onStartDraftingClick
                 )
@@ -444,6 +447,7 @@ private fun WorkspaceInputColumn(
     onRunTriageClick: () -> Unit,
     onApplyTriageCaseType: () -> Unit,
     onZoomImage: (String, String) -> Unit,
+    onOpenDocViewer: (DocViewerPayload) -> Unit,
     onRunStep1Click: () -> Unit,
     onStartDraftingClick: () -> Unit
 ) {
@@ -791,7 +795,16 @@ private fun WorkspaceInputColumn(
         onPickDocs = onPickPlaintiffDocs,
         onRemoveDoc = onRemovePlaintiffDoc,
         onNotesChange = onPlaintiffNotesChange,
-        onZoomPhoto = { path -> onZoomImage(path, "የከሳሽ / ይግባኝ ባይ ሰነድ") }
+        onZoomPhoto = { path -> onZoomImage(path, "የከሳሽ / ይግባኝ ባይ ሰነድ") },
+        onOpenDoc = { doc ->
+            onOpenDocViewer(
+                DocViewerPayload(
+                    title = doc.fileName,
+                    subtitle = "የከሳሽ / ይግባኝ ባይ ሰነድ",
+                    bodyText = doc.extractedText
+                )
+            )
+        }
     )
 
     // 3. Defendant / Respondent Photos & Documents Card
@@ -814,7 +827,16 @@ private fun WorkspaceInputColumn(
         onPickDocs = onPickDefendantDocs,
         onRemoveDoc = onRemoveDefendantDoc,
         onNotesChange = onDefendantNotesChange,
-        onZoomPhoto = { path -> onZoomImage(path, "የተከሳሽ / መልስ ሰጪ ሰነድ") }
+        onZoomPhoto = { path -> onZoomImage(path, "የተከሳሽ / መልስ ሰጪ ሰነድ") },
+        onOpenDoc = { doc ->
+            onOpenDocViewer(
+                DocViewerPayload(
+                    title = doc.fileName,
+                    subtitle = "የተከሳሽ / መልስ ሰጪ ሰነድ",
+                    bodyText = doc.extractedText
+                )
+            )
+        }
     )
 
     // 3.5 Calibrated Case Triage & Decision Readiness Card (Sort, Score & Decide)
@@ -1197,7 +1219,8 @@ private fun PartyEvidenceCard(
     onPickDocs: () -> Unit,
     onRemoveDoc: (String) -> Unit,
     onNotesChange: (String) -> Unit,
-    onZoomPhoto: (String) -> Unit
+    onZoomPhoto: (String) -> Unit,
+    onOpenDoc: (AttachedDocumentFile) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1350,7 +1373,10 @@ private fun PartyEvidenceCard(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = ChamberInputBg,
-                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onOpenDoc(doc) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

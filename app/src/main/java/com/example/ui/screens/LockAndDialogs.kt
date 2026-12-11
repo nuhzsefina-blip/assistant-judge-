@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
@@ -349,6 +350,10 @@ fun JudicialLockOverlay(
     var enteredPin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val biometricAvailable = remember(context) { canAuthenticateBiometric(context) }
+
+    BackHandler {
+        // Prevent dismissing the security lock overlay with system Back gesture
+    }
 
     Box(
         modifier = Modifier
@@ -950,6 +955,8 @@ fun PasteArchiveDialog(
     var content by remember { mutableStateOf("") }
     var isStyleRef by remember { mutableStateOf(true) }
 
+    BackHandler(onBack = onDismiss)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1086,6 +1093,7 @@ fun ImagePreviewDialog(
     title: String,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)

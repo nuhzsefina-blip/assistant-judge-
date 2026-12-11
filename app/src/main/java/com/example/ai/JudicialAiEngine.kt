@@ -11,6 +11,8 @@ import com.example.data.GroundedSource
 import com.example.data.RefinementMessage
 import com.example.data.SemanticArchiveMatch
 import com.example.data.TriageChecklistItem
+import com.example.data.VoiceCommandAction
+import com.example.data.VoiceCommandResult
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -685,7 +687,10 @@ class JudicialAiEngine {
         plaintiffBitmaps: List<Bitmap>,
         defendantBitmaps: List<Bitmap>,
         plaintiffDocs: List<AttachedDocumentFile>,
-        defendantDocs: List<AttachedDocumentFile>
+        defendantDocs: List<AttachedDocumentFile>,
+        customApiKey: String = "",
+        useCustomKey: Boolean = false,
+        modelOption: AiModelOption = AiModelOption.FLASH_LITE_35
     ): CaseTriageResult {
         val triageSchema = Schema.obj(
             properties = mapOf(
@@ -723,6 +728,13 @@ class JudicialAiEngine {
                 if (f.exists()) doc.fileName to f.readBytes() else null
             }
         }
+        val textDocsSummary = buildString {
+            (plaintiffDocs + defendantDocs).filter { !it.isPdf && it.extractedText.isNotBlank() }
+                .take(2)
+                .forEach { doc ->
+                    appendLine("ሰነድ (${doc.fileName}): ${doc.extractedText.take(4000)}")
+                }
+        }
 
         val prompt = JudicialPrompts.buildCaseTriagePrompt(
             selectedCaseType = selectedCaseType,
@@ -737,59 +749,83 @@ class JudicialAiEngine {
             defendantDocCount = defendantDocs.size
         )
 
-        val payload = content {
-            text(prompt)
-            plaintiffBitmaps.take(3).forEach { bmp -> image(bmp) }
-            defendantBitmaps.take(3).forEach { bmp -> image(bmp) }
-            inlinePdfs.forEach { (_, bytes) -> inlineData(bytes, "application/pdf") }
-            (plaintiffDocs + defendantDocs).filter { !it.isPdf && it.extractedText.isNotBlank() }
-                .take(2)
-                .forEach { doc ->
-                    text("ሰነድ (${doc.fileName}): ${doc.extractedText.take(4000)}")
-                }
-        }
-
-        val triageCandidates = listOf(
-            "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
-            "gemini-4-hydrogen" to ThinkingLevel.LOW
-        )
         var rawJson = ""
-        var lastTriageErr: Exception? = null
-        for ((modelName, level) in triageCandidates) {
+        if (useCustomKey && customApiKey.isNotBlank()) {
             try {
-                val triageModel = Firebase.ai.generativeModel(
-                    modelName = modelName,
-                    generationConfig = generationConfig {
-                        responseMimeType = "application/json"
-                        responseSchema = triageSchema
-                        maxOutputTokens = 4096
-                        thinkingConfig = thinkingConfig {
-                            thinkingLevel = level
-                        }
-                    },
-                    systemInstruction = content {
-                        text("You are an Ethiopian court case triage engine. Return strictly valid JSON matching the schema with Amharic text values.")
-                    }
-                )
-                rawJson = withTimeout(40_000L) {
-                    val sb = StringBuilder()
-                    triageModel.generateContentStream(payload).collect { chunk ->
-                        sb.append(chunk.text.orEmpty())
-                    }
-                    sb.toString()
+                val restPrompt = buildString {
+                    appendLine(prompt)
+                    if (textDocsSummary.isNotBlank()) appendLine(textDocsSummary)
+                    appendLine()
+                    appendLine("Return ONLY a single valid JSON object with keys: recommendedCaseType (APPEAL/DIRECT/DECREE), legalDomain, readinessScore (0-100 int), urgencyLevel, decisionLabel, summaryReason, checklist (array of {label, passed, note}), missingItems (array of strings).")
                 }
-                if (rawJson.isNotBlank()) break
+                rawJson = callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = modelOption.modelId,
+                    promptText = restPrompt,
+                    images = plaintiffBitmaps.take(3) + defendantBitmaps.take(3),
+                    inlinePdfs = inlinePdfs.map { it.second },
+                    systemInstructionText = "You are an Ethiopian court case triage engine. Return strictly valid JSON with Amharic text values."
+                )
             } catch (e: CancellationException) {
-                if (e !is TimeoutCancellationException) throw e
-                lastTriageErr = e
+                throw e
             } catch (e: Exception) {
-                lastTriageErr = e
-                if (isNetworkOfflineError(e) || isAppCheckFailure(e)) throw e
-                Log.w(TAG, "Triage model $modelName failed, trying fallback", e)
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom API key failed in evaluateCaseTriage, falling back to Firebase AI Logic", e)
             }
         }
+
         if (rawJson.isBlank()) {
-            throw lastTriageErr ?: IllegalStateException("የመዝገብ ፍተሻ ውጤት አልተገኘም።")
+            val payload = content {
+                text(prompt)
+                plaintiffBitmaps.take(3).forEach { bmp -> image(bmp) }
+                defendantBitmaps.take(3).forEach { bmp -> image(bmp) }
+                inlinePdfs.forEach { (_, bytes) -> inlineData(bytes, "application/pdf") }
+                if (textDocsSummary.isNotBlank()) {
+                    text(textDocsSummary)
+                }
+            }
+
+            val triageCandidates = listOf(
+                "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
+                "gemini-4-hydrogen" to ThinkingLevel.LOW
+            )
+            var lastTriageErr: Exception? = null
+            for ((modelName, level) in triageCandidates) {
+                try {
+                    val triageModel = Firebase.ai.generativeModel(
+                        modelName = modelName,
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                            responseSchema = triageSchema
+                            maxOutputTokens = 4096
+                            thinkingConfig = thinkingConfig {
+                                thinkingLevel = level
+                            }
+                        },
+                        systemInstruction = content {
+                            text("You are an Ethiopian court case triage engine. Return strictly valid JSON matching the schema with Amharic text values.")
+                        }
+                    )
+                    rawJson = withTimeout(40_000L) {
+                        val sb = StringBuilder()
+                        triageModel.generateContentStream(payload).collect { chunk ->
+                            sb.append(chunk.text.orEmpty())
+                        }
+                        sb.toString()
+                    }
+                    if (rawJson.isNotBlank()) break
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    lastTriageErr = e
+                } catch (e: Exception) {
+                    lastTriageErr = e
+                    if (isNetworkOfflineError(e) || isAppCheckFailure(e)) throw e
+                    Log.w(TAG, "Triage model $modelName failed, trying fallback", e)
+                }
+            }
+            if (rawJson.isBlank()) {
+                throw lastTriageErr ?: IllegalStateException("የመዝገብ ፍተሻ ውጤት አልተገኘም።")
+            }
         }
 
         val cleanJson = stripMarkdownJsonFence(rawJson)
@@ -823,7 +859,10 @@ class JudicialAiEngine {
 
     suspend fun semanticSearchArchives(
         query: String,
-        candidates: List<CaseEntity>
+        candidates: List<CaseEntity>,
+        customApiKey: String = "",
+        useCustomKey: Boolean = false,
+        modelOption: AiModelOption = AiModelOption.FLASH_LITE_35
     ): List<SemanticArchiveMatch> {
         if (query.isBlank() || candidates.isEmpty()) return emptyList()
 
@@ -848,48 +887,67 @@ class JudicialAiEngine {
         )
 
         val prompt = JudicialPrompts.buildSemanticSearchPrompt(query, candidates.take(45))
-        val searchCandidates = listOf(
-            "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
-            "gemini-4-hydrogen" to ThinkingLevel.LOW
-        )
         var rawJson = ""
-        var lastSearchErr: Exception? = null
-        for ((modelName, level) in searchCandidates) {
+        if (useCustomKey && customApiKey.isNotBlank()) {
             try {
-                val searchModel = Firebase.ai.generativeModel(
-                    modelName = modelName,
-                    generationConfig = generationConfig {
-                        responseMimeType = "application/json"
-                        responseSchema = searchSchema
-                        maxOutputTokens = 4096
-                        thinkingConfig = thinkingConfig {
-                            thinkingLevel = level
-                        }
-                    },
-                    systemInstruction = content {
-                        text("You rank Ethiopian judicial archives by semantic legal relevance. Return only valid JSON matching the schema.")
-                    }
+                rawJson = callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = modelOption.modelId,
+                    promptText = "$prompt\n\nReturn ONLY valid JSON: {\"matches\":[{\"caseId\":\"...\",\"relevanceScore\":0-100,\"reasonAmharic\":\"...\",\"matchedConcepts\":[\"...\"]}]}",
+                    images = emptyList(),
+                    systemInstructionText = "You rank Ethiopian judicial archives by semantic legal relevance. Return only valid JSON matching the schema."
                 )
-                rawJson = withTimeout(35_000L) {
-                    val sb = StringBuilder()
-                    searchModel.generateContentStream(prompt).collect { chunk ->
-                        sb.append(chunk.text.orEmpty())
-                    }
-                    sb.toString()
-                }
-                if (rawJson.isNotBlank()) break
             } catch (e: CancellationException) {
-                if (e !is TimeoutCancellationException) throw e
-                lastSearchErr = e
+                throw e
             } catch (e: Exception) {
-                lastSearchErr = e
-                if (isNetworkOfflineError(e) || isAppCheckFailure(e)) throw e
-                Log.w(TAG, "Semantic search model $modelName failed, trying fallback", e)
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom API key failed in semanticSearchArchives, falling back to Firebase AI Logic", e)
             }
         }
+
         if (rawJson.isBlank()) {
-            if (lastSearchErr != null) throw lastSearchErr
-            return emptyList()
+            val searchCandidates = listOf(
+                "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
+                "gemini-4-hydrogen" to ThinkingLevel.LOW
+            )
+            var lastSearchErr: Exception? = null
+            for ((modelName, level) in searchCandidates) {
+                try {
+                    val searchModel = Firebase.ai.generativeModel(
+                        modelName = modelName,
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                            responseSchema = searchSchema
+                            maxOutputTokens = 4096
+                            thinkingConfig = thinkingConfig {
+                                thinkingLevel = level
+                            }
+                        },
+                        systemInstruction = content {
+                            text("You rank Ethiopian judicial archives by semantic legal relevance. Return only valid JSON matching the schema.")
+                        }
+                    )
+                    rawJson = withTimeout(35_000L) {
+                        val sb = StringBuilder()
+                        searchModel.generateContentStream(prompt).collect { chunk ->
+                            sb.append(chunk.text.orEmpty())
+                        }
+                        sb.toString()
+                    }
+                    if (rawJson.isNotBlank()) break
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    lastSearchErr = e
+                } catch (e: Exception) {
+                    lastSearchErr = e
+                    if (isNetworkOfflineError(e) || isAppCheckFailure(e)) throw e
+                    Log.w(TAG, "Semantic search model $modelName failed, trying fallback", e)
+                }
+            }
+            if (rawJson.isBlank()) {
+                if (lastSearchErr != null) throw lastSearchErr
+                return emptyList()
+            }
         }
 
         val root = JSONObject(stripMarkdownJsonFence(rawJson))
@@ -968,6 +1026,238 @@ class JudicialAiEngine {
         }
     }
 
+    suspend fun parseVoiceCommandFromAudio(
+        audioBytes: ByteArray,
+        mimeType: String,
+        activeTabName: String,
+        activeFileNumber: String,
+        archiveCount: Int,
+        customApiKey: String,
+        useCustomKey: Boolean
+    ): VoiceCommandResult {
+        val actionValues = VoiceCommandAction.entries.map { it.name }
+        val commandSchema = Schema.obj(
+            properties = mapOf(
+                "transcript" to Schema.string(description = "Verbatim Amharic/English transcription of the spoken audio"),
+                "action" to Schema.enumeration(
+                    values = actionValues,
+                    description = "Classified judicial voice command action"
+                ),
+                "query" to Schema.string(description = "Clean search keywords without filler command words"),
+                "fileNumber" to Schema.string(description = "Extracted case file number if any"),
+                "legalScope" to Schema.enumeration(
+                    values = listOf("ALL", "CASSATION", "LAW"),
+                    description = "Legal search scope"
+                ),
+                "useSmartSearch" to Schema.boolean(description = "True if semantic/conceptual archive search is intended"),
+                "feedbackAmharic" to Schema.string(description = "Short polite Amharic confirmation phrase")
+            ),
+            optionalProperties = listOf("query", "fileNumber", "legalScope", "useSmartSearch", "feedbackAmharic")
+        )
+
+        val userPrompt = JudicialPrompts.buildVoiceCommandPrompt(
+            activeTabName = activeTabName,
+            activeFileNumber = activeFileNumber,
+            archiveCount = archiveCount
+        )
+
+        var rawJson = ""
+        if (useCustomKey && customApiKey.isNotBlank()) {
+            try {
+                rawJson = callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = AiModelOption.FLASH_LITE_35.modelId,
+                    promptText = "$userPrompt\n\nReturn ONLY a single JSON object with keys: transcript, action (${actionValues.joinToString("/")}), query, fileNumber, legalScope (ALL/CASSATION/LAW), useSmartSearch (boolean), feedbackAmharic.",
+                    images = emptyList(),
+                    inlineAudio = audioBytes to mimeType,
+                    systemInstructionText = JudicialPrompts.VOICE_COMMAND_SYSTEM_INSTRUCTION
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e)) throw e
+                Log.w(TAG, "Custom REST voice command failed, falling back to Firebase AI Logic", e)
+            }
+        }
+
+        if (rawJson.isBlank()) {
+            val payload = content {
+                inlineData(audioBytes, mimeType)
+                text(userPrompt)
+            }
+            val modelCandidates = listOf(
+                AiModelOption.FLASH_LITE_35.modelId to ThinkingLevel.MINIMAL,
+                AiModelOption.HYDROGEN.modelId to ThinkingLevel.LOW
+            )
+            var lastErr: Exception? = null
+            for ((modelName, level) in modelCandidates) {
+                try {
+                    val cmdModel = Firebase.ai.generativeModel(
+                        modelName = modelName,
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                            responseSchema = commandSchema
+                            maxOutputTokens = 2048
+                            thinkingConfig = thinkingConfig {
+                                thinkingLevel = level
+                            }
+                        },
+                        systemInstruction = content {
+                            text(JudicialPrompts.VOICE_COMMAND_SYSTEM_INSTRUCTION)
+                        }
+                    )
+                    rawJson = withTimeout(35_000L) {
+                        val sb = StringBuilder()
+                        cmdModel.generateContentStream(payload).collect { chunk ->
+                            sb.append(chunk.text.orEmpty())
+                        }
+                        sb.toString()
+                    }
+                    if (rawJson.isNotBlank()) break
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    lastErr = e
+                } catch (e: Exception) {
+                    lastErr = e
+                    if (isNetworkOfflineError(e) || isAppCheckFailure(e)) throw e
+                    Log.w(TAG, "Voice command model $modelName failed, trying fallback", e)
+                }
+            }
+            if (rawJson.isBlank()) {
+                throw lastErr ?: IllegalStateException("የድምፅ ትዕዛዙን መረዳት አልተቻለም።")
+            }
+        }
+
+        return parseVoiceCommandJson(rawJson)
+    }
+
+    private fun parseVoiceCommandJson(rawJson: String): VoiceCommandResult {
+        val clean = stripMarkdownJsonFence(rawJson)
+        val parsed = runCatching {
+            val json = JSONObject(clean)
+            val transcript = json.optString("transcript", "").trim()
+            val actionName = json.optString("action", "UNKNOWN").trim().uppercase()
+            val action = runCatching { VoiceCommandAction.valueOf(actionName) }
+                .getOrDefault(VoiceCommandAction.UNKNOWN)
+            val query = json.optString("query", "").trim()
+            val fileNum = json.optString("fileNumber", "").trim()
+            val scope = json.optString("legalScope", "ALL").trim().uppercase()
+                .takeIf { it in setOf("ALL", "CASSATION", "LAW") } ?: "ALL"
+            val smart = json.optBoolean("useSmartSearch", false)
+            val feedback = json.optString("feedbackAmharic", "").trim()
+
+            if (action == VoiceCommandAction.UNKNOWN && transcript.isNotBlank()) {
+                inferVoiceCommandFromText(transcript)
+            } else {
+                VoiceCommandResult(
+                    transcript = transcript,
+                    action = action,
+                    query = query,
+                    fileNumber = fileNum,
+                    legalScope = scope,
+                    useSmartSearch = smart,
+                    feedbackAmharic = feedback
+                )
+            }
+        }
+        return parsed.getOrElse {
+            inferVoiceCommandFromText(clean)
+        }
+    }
+
+    fun inferVoiceCommandFromText(rawText: String): VoiceCommandResult {
+        val text = rawText.trim()
+        val lower = text.lowercase()
+        val fileNumMatch = Regex("""(?:መ/ቁ|መዝገብ\s*ቁጥር|case\s*#?|file\s*#?)[:፡\s]*([0-9A-Za-z/\-]+)""", RegexOption.IGNORE_CASE)
+            .find(text)
+        val standaloneDigits = Regex("""\b(\d{3,8}(?:/\d{2,4})?)\b""").find(text)
+        val extractedFileNum = (fileNumMatch?.groupValues?.getOrNull(1) ?: standaloneDigits?.groupValues?.getOrNull(1)).orEmpty().trim()
+
+        val scope = when {
+            "ሰበር" in lower || "cassation" in lower -> "CASSATION"
+            "አዋጅ" in lower || "ሕግ" in lower || "ህግ" in lower || "አንቀጽ" in lower || "proclamation" in lower || "law" in lower -> "LAW"
+            else -> "ALL"
+        }
+
+        val cleanQuery = text
+            .replace(Regex("""(በሰበር|የሰበር ውሳኔ|በማህደር|በትርጉም|በጎግል|በ\s*google|ኦንላይን|የኢትዮጵያ ሕግ|ሕግ|ፈልግ|ክፈት|አምጣ|search|for|in archives)""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+        return when {
+            "ቀጣይ መዝገብ" in lower || "ቀጣዩን መዝገብ" in lower || "next case" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.OPEN_NEXT_ARCHIVE_CASE, feedbackAmharic = "ወደ ቀጣዩ መዝገብ በመሸጋገር ላይ...")
+
+            "ቀዳሚ መዝገብ" in lower || "የቀድሞውን መዝገብ" in lower || "previous case" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.OPEN_PREVIOUS_ARCHIVE_CASE, feedbackAmharic = "ወደ ቀዳሚው መዝገብ በመመለስ ላይ...")
+
+            "አዲስ መዝገብ" in lower || "new case" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.NEW_CASE, feedbackAmharic = "አዲስ መዝገብ ተከፍቷል።")
+
+            extractedFileNum.isNotBlank() && ("ክፈት" in lower || "አምጣ" in lower || "ጫን" in lower || "open" in lower || "መ/ቁ" in lower || "መዝገብ ቁጥር" in lower) ->
+                VoiceCommandResult(text, VoiceCommandAction.OPEN_ARCHIVE_CASE, fileNumber = extractedFileNum, query = cleanQuery, feedbackAmharic = "መ/ቁ $extractedFileNum በመፈለግ ላይ...")
+
+            "ጎግል" in lower || "google" in lower || "ኦንላይን" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.SEARCH_GOOGLE_WEB, query = cleanQuery.ifBlank { text }, legalScope = scope, feedbackAmharic = "በ Google ድረ-ገጽ ላይ በመፈለግ ላይ...")
+
+            ("ማህደር" in lower || "archive" in lower) && ("ፈልግ" in lower || "search" in lower || "በትርጉም" in lower) ->
+                VoiceCommandResult(
+                    transcript = text,
+                    action = VoiceCommandAction.SEARCH_ARCHIVES,
+                    query = cleanQuery.ifBlank { text },
+                    useSmartSearch = "ትርጉም" in lower || "smart" in lower,
+                    feedbackAmharic = "በማህደር ውስጥ በመፈለግ ላይ..."
+                )
+
+            "ሰበር" in lower || "አንቀጽ" in lower || "አዋጅ" in lower || "ሕግ" in lower || "ህግ" in lower || "ፈልግ" in lower || "search" in lower ->
+                VoiceCommandResult(
+                    transcript = text,
+                    action = VoiceCommandAction.SEARCH_LEGAL_MODAL,
+                    query = cleanQuery.ifBlank { text },
+                    legalScope = scope,
+                    feedbackAmharic = "የሰበርና የሕግ ፍለጋ ሞዳል ተከፍቷል።"
+                )
+
+            "ማህደር" in lower || "archive" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.OPEN_TAB_ARCHIVES, feedbackAmharic = "ወደ ማህደር ገጽ ተሸጋግሯል።")
+
+            "ወዳጅ" in lower || "gemini" in lower || "ውይይት" in lower || "chat" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.OPEN_TAB_COMPANION, feedbackAmharic = "ወደ ወዳጄ Gemini ውይይት ተሸጋግሯል።")
+
+            "መሥሪያ" in lower || "መስሪያ" in lower || "workspace" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.OPEN_TAB_WORKSPACE, feedbackAmharic = "ወደ መሥሪያ ቦታ ተሸጋግሯል።")
+
+            "ጭብጥ" in lower || "ማጠቃለያ" in lower || "summary" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.RUN_STEP1_SUMMARY, feedbackAmharic = "የክርክሩ ጭብጥና ማጠቃለያ በመውጣት ላይ...")
+
+            "ውሳኔውን ጀምር" in lower || "ብይኑን ጀምር" in lower || "ረቂቅ" in lower || "draft" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.RUN_STEP2_DRAFT, feedbackAmharic = "የውሳኔ/ብይን ረቂቅ ዝግጅት ተጀምሯል።")
+
+            "ፍተሻ" in lower || "triage" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.RUN_TRIAGE, feedbackAmharic = "የመዝገብ ዝግጁነት ፍተሻ ተጀምሯል።")
+
+            "አስቀምጥ" in lower || "save" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.SAVE_TO_ARCHIVE, feedbackAmharic = "መዝገቡ ወደ ማህደር በመቀመጥ ላይ...")
+
+            "pdf" in lower || "ፒዲኤፍ" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.EXPORT_PDF, feedbackAmharic = "PDF በመዘጋጀት ላይ...")
+
+            "ማንበቢያ" in lower || "አንብብ" in lower || "reader" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.OPEN_DOC_READER, feedbackAmharic = "የመዝገብ ማንበቢያ ተከፍቷል።")
+
+            "drive" in lower || "ድራይቭ" in lower || "አመሳስል" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.OPEN_DRIVE_SYNC, feedbackAmharic = "የGoogle Drive ማመሳሰያ ተከፍቷል።")
+
+            else ->
+                VoiceCommandResult(
+                    transcript = text,
+                    action = VoiceCommandAction.ASK_COMPANION,
+                    query = text,
+                    feedbackAmharic = "ጥያቄው ወደ ወዳጅህ Gemini ተልኳል።"
+                )
+        }
+    }
+
     @OptIn(PublicPreviewAPI::class)
     suspend fun synthesizeSpeechWav(textToSpeak: String): Result<ByteArray> = runCatching {
         val cleanText = textToSpeak
@@ -994,13 +1284,81 @@ class JudicialAiEngine {
         val response = withTimeout(45_000L) {
             ttsModel.generateContent(prompt)
         }
-        val wavData = response.candidates.firstOrNull()
+        val inlinePart = response.candidates.firstOrNull()
             ?.content
             ?.parts
             ?.filterIsInstance<InlineDataPart>()
             ?.firstOrNull()
-            ?.inlineData
-        wavData ?: error("የድምፅ ምላሽ አልተገኘም።")
+            ?: error("የድምፅ ምላሽ አልተገኘም።")
+        val rawBytes = inlinePart.inlineData
+        ensurePlayableWavBytes(rawBytes, inlinePart.mimeType)
+    }
+
+    private fun ensurePlayableWavBytes(audioBytes: ByteArray, mimeType: String): ByteArray {
+        val hasRiffHeader = audioBytes.size >= 12 &&
+            audioBytes[0] == 'R'.code.toByte() &&
+            audioBytes[1] == 'I'.code.toByte() &&
+            audioBytes[2] == 'F'.code.toByte() &&
+            audioBytes[3] == 'F'.code.toByte()
+        if (hasRiffHeader) return audioBytes
+
+        val lowerMime = mimeType.lowercase()
+        val isCompressedFormat = "mp3" in lowerMime || "mpeg" in lowerMime ||
+            "ogg" in lowerMime || "opus" in lowerMime ||
+            "aac" in lowerMime || "mp4" in lowerMime || "flac" in lowerMime
+        if (isCompressedFormat) return audioBytes
+
+        val sampleRate = Regex("""rate=(\d+)""").find(lowerMime)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(8000, 96000) ?: 24000
+        val channels = Regex("""channels=(\d+)""").find(lowerMime)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 2) ?: 1
+
+        val bitsPerSample = 16
+        val byteRate = sampleRate * channels * (bitsPerSample / 8)
+        val blockAlign = channels * (bitsPerSample / 8)
+        val dataSize = audioBytes.size
+        val chunkSize = 36 + dataSize
+
+        return ByteArray(44 + dataSize).apply {
+            this[0] = 'R'.code.toByte()
+            this[1] = 'I'.code.toByte()
+            this[2] = 'F'.code.toByte()
+            this[3] = 'F'.code.toByte()
+            writeIntLe(4, chunkSize)
+            this[8] = 'W'.code.toByte()
+            this[9] = 'A'.code.toByte()
+            this[10] = 'V'.code.toByte()
+            this[11] = 'E'.code.toByte()
+            this[12] = 'f'.code.toByte()
+            this[13] = 'm'.code.toByte()
+            this[14] = 't'.code.toByte()
+            this[15] = ' '.code.toByte()
+            writeIntLe(16, 16)
+            writeShortLe(20, 1)
+            writeShortLe(22, channels)
+            writeIntLe(24, sampleRate)
+            writeIntLe(28, byteRate)
+            writeShortLe(32, blockAlign)
+            writeShortLe(34, bitsPerSample)
+            this[36] = 'd'.code.toByte()
+            this[37] = 'a'.code.toByte()
+            this[38] = 't'.code.toByte()
+            this[39] = 'a'.code.toByte()
+            writeIntLe(40, dataSize)
+            System.arraycopy(audioBytes, 0, this, 44, dataSize)
+        }
+    }
+
+    private fun ByteArray.writeIntLe(offset: Int, value: Int) {
+        this[offset] = (value and 0xFF).toByte()
+        this[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        this[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        this[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
+    private fun ByteArray.writeShortLe(offset: Int, value: Int) {
+        this[offset] = (value and 0xFF).toByte()
+        this[offset + 1] = ((value ushr 8) and 0xFF).toByte()
     }
 
     private suspend fun callCustomRestGenerate(

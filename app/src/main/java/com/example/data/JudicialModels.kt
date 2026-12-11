@@ -135,3 +135,36 @@ enum class LiveSessionMode(val amharicLabel: String) {
     COURT_TRANSLATION("ቀጥታ የችሎት ትርጉም (Live Translate)")
 }
 
+enum class VoiceCommandAction {
+    SEARCH_LEGAL_MODAL,
+    SEARCH_GOOGLE_WEB,
+    SEARCH_ARCHIVES,
+    OPEN_ARCHIVE_CASE,
+    OPEN_NEXT_ARCHIVE_CASE,
+    OPEN_PREVIOUS_ARCHIVE_CASE,
+    NEW_CASE,
+    OPEN_TAB_WORKSPACE,
+    OPEN_TAB_COMPANION,
+    OPEN_TAB_ARCHIVES,
+    RUN_TRIAGE,
+    RUN_STEP1_SUMMARY,
+    RUN_STEP2_DRAFT,
+    SAVE_TO_ARCHIVE,
+    EXPORT_PDF,
+    OPEN_DOC_READER,
+    OPEN_DRIVE_SYNC,
+    ASK_COMPANION,
+    UNKNOWN
+}
+
+data class VoiceCommandResult(
+    val transcript: String,
+    val action: VoiceCommandAction,
+    val query: String = "",
+    val fileNumber: String = "",
+    val legalScope: String = "ALL",
+    val useSmartSearch: Boolean = false,
+    val feedbackAmharic: String = ""
+)
+
+

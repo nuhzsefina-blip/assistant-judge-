@@ -27,6 +27,8 @@ import com.example.data.RefinementMessage
 import com.example.data.SemanticArchiveMatch
 import com.example.data.SettingsRepository
 import com.example.data.ThemeMode
+import com.example.data.VoiceCommandAction
+import com.example.data.VoiceCommandResult
 import com.example.sync.DriveAuthOutcome
 import com.example.sync.GoogleDriveSyncService
 import com.example.util.AudioFileReader
@@ -68,7 +70,10 @@ enum class VoiceRecordingTarget {
     COMPANION_TRANSCRIBE_ONLY,
     WORKSPACE_JUDGE_DIRECTION,
     WORKSPACE_PLAINTIFF_NOTES,
-    WORKSPACE_DEFENDANT_NOTES
+    WORKSPACE_DEFENDANT_NOTES,
+    LEGAL_SEARCH_DICTATION,
+    ARCHIVE_SEARCH_DICTATION,
+    GLOBAL_VOICE_COMMAND
 }
 
 sealed interface GenerationStatus {
@@ -211,6 +216,42 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     private val _semanticSearchActive = MutableStateFlow(false)
     val semanticSearchActive: StateFlow<Boolean> = _semanticSearchActive.asStateFlow()
 
+    private val _showLegalSearchModal = MutableStateFlow(false)
+    val showLegalSearchModal: StateFlow<Boolean> = _showLegalSearchModal.asStateFlow()
+
+    private val _legalSearchQuery = MutableStateFlow("")
+    val legalSearchQuery: StateFlow<String> = _legalSearchQuery.asStateFlow()
+
+    private val _legalSearchScopeName = MutableStateFlow("ALL")
+    val legalSearchScopeName: StateFlow<String> = _legalSearchScopeName.asStateFlow()
+
+    private val _legalSearchSiteFilter = MutableStateFlow("")
+    val legalSearchSiteFilter: StateFlow<String> = _legalSearchSiteFilter.asStateFlow()
+
+    private val _archiveSearchQuery = MutableStateFlow("")
+    val archiveSearchQuery: StateFlow<String> = _archiveSearchQuery.asStateFlow()
+
+    private val _showVoiceCommandModal = MutableStateFlow(false)
+    val showVoiceCommandModal: StateFlow<Boolean> = _showVoiceCommandModal.asStateFlow()
+
+    private val _isProcessingVoiceCommand = MutableStateFlow(false)
+    val isProcessingVoiceCommand: StateFlow<Boolean> = _isProcessingVoiceCommand.asStateFlow()
+
+    private val _lastVoiceCommandResult = MutableStateFlow<VoiceCommandResult?>(null)
+    val lastVoiceCommandResult: StateFlow<VoiceCommandResult?> = _lastVoiceCommandResult.asStateFlow()
+
+    private val _voiceCommandError = MutableStateFlow<String?>(null)
+    val voiceCommandError: StateFlow<String?> = _voiceCommandError.asStateFlow()
+
+    private val _pendingWebSearchUrl = MutableStateFlow<String?>(null)
+    val pendingWebSearchUrl: StateFlow<String?> = _pendingWebSearchUrl.asStateFlow()
+
+    private val _pendingVoiceOpenReader = MutableStateFlow(false)
+    val pendingVoiceOpenReader: StateFlow<Boolean> = _pendingVoiceOpenReader.asStateFlow()
+
+    private val _pendingVoiceOpenDriveSync = MutableStateFlow(false)
+    val pendingVoiceOpenDriveSync: StateFlow<Boolean> = _pendingVoiceOpenDriveSync.asStateFlow()
+
     private val liveController = LiveJudicialSessionController()
     val liveSessionState: StateFlow<LiveSessionUiState> = liveController.sessionState
     val liveInputTranscript: StateFlow<String> = liveController.liveInputTranscript
@@ -224,6 +265,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     private var activeLiveJob: Job? = null
     private var activeGenerationJob: Job? = null
     private var activeCompanionJob: Job? = null
+    private var persistWorkspaceJob: Job? = null
     private var onCloudUpsert: ((CaseEntity) -> Unit)? = null
     private var onCloudDelete: ((String) -> Unit)? = null
 
@@ -296,7 +338,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         )
         _workspace.value = fresh
         _generationStatus.value = GenerationStatus.Idle
-        persistWorkspace(fresh)
+        persistWorkspace(fresh, immediate = true)
     }
 
     fun updateFileNumber(value: String) {
@@ -308,7 +350,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectCaseType(type: CaseType) {
-        updateWorkspace { current ->
+        updateWorkspace(immediate = true) { current ->
             val updatedJudges = when {
                 type == CaseType.APPEAL && current.judgesText.trim() == "ኑህ መሀመድ" ->
                     type.defaultJudges
@@ -325,7 +367,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleQuickJudge(judgeName: String) {
-        updateWorkspace { current ->
+        updateWorkspace(immediate = true) { current ->
             val currentList = current.judgesText
                 .split("፣", ",", "\n")
                 .map { it.trim() }
@@ -466,6 +508,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             _isTriagingCase.value = true
+            val currentSettings = settings.value
             val pBitmaps = ImageProcessor.loadBitmaps(state.plaintiffImagePaths.take(3))
             val dBitmaps = ImageProcessor.loadBitmaps(state.defendantImagePaths.take(3))
             try {
@@ -479,9 +522,12 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     plaintiffBitmaps = pBitmaps,
                     defendantBitmaps = dBitmaps,
                     plaintiffDocs = state.plaintiffDocs,
-                    defendantDocs = state.defendantDocs
+                    defendantDocs = state.defendantDocs,
+                    customApiKey = currentSettings.customApiKey,
+                    useCustomKey = currentSettings.useCustomApiKey,
+                    modelOption = AiModelOption.fromModelId(currentSettings.preferredModelId)
                 )
-                _workspace.update { it.copy(triageResult = result) }
+                updateWorkspace(immediate = true) { it.copy(triageResult = result) }
                 _toastMessage.value = "የመዝገብ ፍተሻና ዝግጁነት ደረጃ ተጠናቋል (${result.readinessScore}%)።"
             } catch (e: CancellationException) {
                 throw e
@@ -503,7 +549,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateDraftGrade(grade: DraftGrade) {
-        updateWorkspace { it.copy(grade = grade) }
+        updateWorkspace(immediate = true) { it.copy(grade = grade) }
         _toastMessage.value = "ደረጃ ተመዝግቧል፡ ${grade.amharicLabel}"
     }
 
@@ -602,7 +648,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
 
-                updateWorkspace {
+                updateWorkspace(immediate = true) {
                     it.copy(
                         step1Extraction = step1Result,
                         draftText = "",
@@ -670,7 +716,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
 
-                updateWorkspace {
+                updateWorkspace(immediate = true) {
                     it.copy(
                         draftText = step2Result,
                         isSavedToArchive = false
@@ -696,6 +742,41 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             settingsRepository.setAttachCaseToCompanion(true)
             _activeTab.value = NavTab.COMPANION_CHAT
+        }
+    }
+
+    fun sendLegalSearchToCompanion(builtQuery: String, rawQuery: String) {
+        val cleanRaw = rawQuery.trim()
+        if (cleanRaw.isBlank()) return
+        viewModelScope.launch {
+            if (!settings.value.googleSearchEnabled) {
+                settingsRepository.setGoogleSearchEnabled(true)
+            }
+            _activeTab.value = NavTab.COMPANION_CHAT
+            val prompt = buildString {
+                appendLine("የሰበርና የሕግ ፍለጋ ጥያቄ፡ $cleanRaw")
+                if (builtQuery.isNotBlank() && builtQuery != cleanRaw) {
+                    appendLine("የተዋቀረ ፍለጋ (Search Context)፡ $builtQuery")
+                }
+                append("እባክዎ የሚመለከታቸውን የኢትዮጵያ ሕግ አንቀጾች፣ የሰበር ሰሚ ችሎት ውሳኔዎችን እና የፍርድ ቤት አተገባበር በጥልቀት አብራራልኝ።")
+            }.trim()
+            sendCompanionMessage(prompt)
+        }
+    }
+
+    fun sendDocumentExcerptToCompanion(title: String, bodyText: String) {
+        val snippet = bodyText.trim().take(2800)
+        if (snippet.isBlank()) return
+        viewModelScope.launch {
+            _activeTab.value = NavTab.COMPANION_CHAT
+            val prompt = buildString {
+                appendLine("ከመዝገብ ማንበቢያ የተላከ ሰነድ፡ «$title»")
+                appendLine("---")
+                appendLine(snippet)
+                appendLine("---")
+                append("እባክዎ የዚህን ሰነድ ዋና የሕግ ጭብጥ፣ የሚመለከታቸውን አንቀጾችና የዳኝነት አንድምታ እንወያይ።")
+            }.trim()
+            sendCompanionMessage(prompt)
         }
     }
 
@@ -1111,6 +1192,68 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         _speakingMsgTimestamp.value = null
     }
 
+    fun openLegalSearchModal(initialQuery: String? = null, initialScope: String? = null) {
+        if (initialQuery != null) _legalSearchQuery.value = initialQuery
+        if (initialScope != null) _legalSearchScopeName.value = initialScope
+        _showLegalSearchModal.value = true
+    }
+
+    fun dismissLegalSearchModal() {
+        if (_recordingTarget.value == VoiceRecordingTarget.LEGAL_SEARCH_DICTATION) {
+            cancelVoiceRecording()
+        }
+        _showLegalSearchModal.value = false
+    }
+
+    fun updateLegalSearchQuery(value: String) {
+        _legalSearchQuery.value = value
+    }
+
+    fun updateLegalSearchScopeName(scopeName: String) {
+        _legalSearchScopeName.value = scopeName
+    }
+
+    fun updateLegalSearchSiteFilter(site: String) {
+        _legalSearchSiteFilter.value = site
+    }
+
+    fun updateArchiveSearchQuery(value: String) {
+        _archiveSearchQuery.value = value
+    }
+
+    fun openVoiceCommandModal() {
+        _voiceCommandError.value = null
+        _showVoiceCommandModal.value = true
+    }
+
+    fun dismissVoiceCommandModal() {
+        if (_recordingTarget.value == VoiceRecordingTarget.GLOBAL_VOICE_COMMAND) {
+            cancelVoiceRecording()
+        }
+        _showVoiceCommandModal.value = false
+    }
+
+    fun clearPendingWebSearchUrl() {
+        _pendingWebSearchUrl.value = null
+    }
+
+    fun clearPendingVoiceOpenReader() {
+        _pendingVoiceOpenReader.value = false
+    }
+
+    fun clearPendingVoiceOpenDriveSync() {
+        _pendingVoiceOpenDriveSync.value = false
+    }
+
+    fun executeVoiceCommandText(commandText: String) {
+        val clean = commandText.trim()
+        if (clean.isBlank()) return
+        _voiceCommandError.value = null
+        val parsed = aiEngine.inferVoiceCommandFromText(clean)
+        _lastVoiceCommandResult.value = parsed
+        executeVoiceCommand(parsed)
+    }
+
     private fun buildAudioContextHint(
         target: VoiceRecordingTarget,
         fileName: String = ""
@@ -1122,6 +1265,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             VoiceRecordingTarget.WORKSPACE_JUDGE_DIRECTION -> "የዳኛው የዳኝነት አቋም/መመሪያ ንግግር"
             VoiceRecordingTarget.WORKSPACE_PLAINTIFF_NOTES -> "የከሳሽ / ይግባኝ ባይ ክስ ማስታወሻ"
             VoiceRecordingTarget.WORKSPACE_DEFENDANT_NOTES -> "የተከሳሽ / መልስ ሰጪ መልስ ማስታወሻ"
+            VoiceRecordingTarget.LEGAL_SEARCH_DICTATION -> "የሰበር ውሳኔ፣ የኢትዮጵያ ሕግ አንቀጽ ወይም የመዝገብ ቁጥር ፍለጋ ቃል"
+            VoiceRecordingTarget.ARCHIVE_SEARCH_DICTATION -> "በማህደር ውስጥ መዝገብ ቁጥር፣ የዳኛ ስም ወይም የሕግ ጭብጥ ፍለጋ"
+            VoiceRecordingTarget.GLOBAL_VOICE_COMMAND -> "የዳኛ ኑህ የድምፅ ትዕዛዝ (መዝገብ መክፈት፣ መፈለግ፣ ወደ ገጽ መግባት)"
         }
         return buildString {
             append(roleHint)
@@ -1136,6 +1282,39 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         target: VoiceRecordingTarget,
         contextHint: String
     ) {
+        if (target == VoiceRecordingTarget.GLOBAL_VOICE_COMMAND) {
+            _isProcessingVoiceCommand.value = true
+            _voiceCommandError.value = null
+            val currentSettings = settings.value
+            try {
+                val cmdResult = aiEngine.parseVoiceCommandFromAudio(
+                    audioBytes = audioBytes,
+                    mimeType = mimeType,
+                    activeTabName = _activeTab.value.name,
+                    activeFileNumber = _workspace.value.fileNumber,
+                    archiveCount = archivedCases.value.size,
+                    customApiKey = currentSettings.customApiKey,
+                    useCustomKey = currentSettings.useCustomApiKey
+                )
+                if (cmdResult.transcript.isBlank()) {
+                    _voiceCommandError.value = "በድምፁ ውስጥ ሊታወቅ የሚችል ትዕዛዝ አልተገኘም። እባክዎ እንደገና ይሞክሩ።"
+                    return
+                }
+                _lastVoiceCommandResult.value = cmdResult
+                executeVoiceCommand(cmdResult)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Voice command parsing failed", e)
+                val err = aiEngine.toAmharicErrorMessage(e)
+                _voiceCommandError.value = err
+                _toastMessage.value = err
+            } finally {
+                _isProcessingVoiceCommand.value = false
+            }
+            return
+        }
+
         _isTranscribingAudio.value = true
         _transcribedDraftPreview.value = ""
         val currentSettings = settings.value
@@ -1196,6 +1375,32 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     }
                     _toastMessage.value = "ድምፁ ወደ «የተከሳሽ ማስታወሻ» ተገልብጧል።"
                 }
+
+                VoiceRecordingTarget.LEGAL_SEARCH_DICTATION -> {
+                    _transcribedDraftPreview.value = ""
+                    val inferred = aiEngine.inferVoiceCommandFromText(transcript)
+                    val cleanSearch = inferred.query.ifBlank { transcript.trim() }
+                    _legalSearchQuery.value = cleanSearch
+                    if (inferred.legalScope != "ALL") {
+                        _legalSearchScopeName.value = inferred.legalScope
+                    }
+                    _toastMessage.value = "የድምፅ ፍለጋ፦ «$cleanSearch»"
+                }
+
+                VoiceRecordingTarget.ARCHIVE_SEARCH_DICTATION -> {
+                    _transcribedDraftPreview.value = ""
+                    val inferred = aiEngine.inferVoiceCommandFromText(transcript)
+                    val cleanSearch = inferred.fileNumber.ifBlank { inferred.query.ifBlank { transcript.trim() } }
+                    _archiveSearchQuery.value = cleanSearch
+                    clearSemanticSearch()
+                    if (inferred.useSmartSearch && cleanSearch.isNotBlank()) {
+                        runSemanticArchiveSearch(cleanSearch)
+                    } else {
+                        _toastMessage.value = "በማህደር ውስጥ «$cleanSearch» ተፈልጓል።"
+                    }
+                }
+
+                VoiceRecordingTarget.GLOBAL_VOICE_COMMAND -> Unit
             }
         } catch (e: CancellationException) {
             throw e
@@ -1209,6 +1414,185 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         } finally {
             _isTranscribingAudio.value = false
         }
+    }
+
+    private fun executeVoiceCommand(cmd: VoiceCommandResult) {
+        val cleanQuery = cmd.query.ifBlank { cmd.transcript }.trim()
+        val feedback = cmd.feedbackAmharic.takeIf { it.isNotBlank() }
+
+        when (cmd.action) {
+            VoiceCommandAction.SEARCH_LEGAL_MODAL -> {
+                _legalSearchQuery.value = cleanQuery
+                _legalSearchScopeName.value = cmd.legalScope
+                _showLegalSearchModal.value = true
+                _showVoiceCommandModal.value = false
+                _toastMessage.value = feedback ?: "የሰበርና የሕግ ፍለጋ ተከፍቷል፦ «$cleanQuery»"
+            }
+
+            VoiceCommandAction.SEARCH_GOOGLE_WEB -> {
+                val scopeSuffix = when (cmd.legalScope) {
+                    "CASSATION" -> " የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት ውሳኔ Federal Supreme Court Cassation"
+                    "LAW" -> " የኢትዮጵያ ሕግ አዋጅ Proclamation Federal Negarit Gazeta"
+                    else -> " የኢትዮጵያ ሕግ OR ሰበር ውሳኔ"
+                }
+                val encoded = Uri.encode("$cleanQuery$scopeSuffix".trim())
+                _legalSearchQuery.value = cleanQuery
+                _legalSearchScopeName.value = cmd.legalScope
+                _pendingWebSearchUrl.value = "https://www.google.com/search?q=$encoded"
+                _showVoiceCommandModal.value = false
+                _toastMessage.value = feedback ?: "በ Google ድረ-ገጽ ላይ «$cleanQuery» በመፈለግ ላይ..."
+            }
+
+            VoiceCommandAction.SEARCH_ARCHIVES -> {
+                val archiveQ = cmd.fileNumber.ifBlank { cleanQuery }
+                _archiveSearchQuery.value = archiveQ
+                clearSemanticSearch()
+                _activeTab.value = NavTab.ARCHIVES
+                _showVoiceCommandModal.value = false
+                if (cmd.useSmartSearch && archiveQ.isNotBlank()) {
+                    runSemanticArchiveSearch(archiveQ)
+                } else {
+                    _toastMessage.value = feedback ?: "በማህደር ውስጥ «$archiveQ» ተፈልጓል።"
+                }
+            }
+
+            VoiceCommandAction.OPEN_ARCHIVE_CASE -> {
+                val needle = cmd.fileNumber.ifBlank { cmd.query }.trim()
+                val cases = archivedCases.value
+                val normalizedNeedle = needle.lowercase().replace(Regex("""[\s\-/]"""), "")
+                val found = if (needle.isNotBlank()) {
+                    cases.firstOrNull { item ->
+                        val fn = item.fileNumber.lowercase()
+                        val fnNorm = fn.replace(Regex("""[\s\-/]"""), "")
+                        fn.contains(needle.lowercase()) ||
+                            (normalizedNeedle.isNotBlank() && fnNorm.contains(normalizedNeedle))
+                    } ?: cases.firstOrNull { item ->
+                        item.judgesText.contains(needle, ignoreCase = true) ||
+                            item.draftText.contains(needle, ignoreCase = true)
+                    }
+                } else {
+                    cases.firstOrNull()
+                }
+                _showVoiceCommandModal.value = false
+                if (found != null) {
+                    loadArchiveIntoWorkspace(found)
+                    _toastMessage.value = "መ/ቁ ${found.fileNumber.ifBlank { "---" }} ወደ መሥሪያ ቦታ ተከፍቷል።"
+                } else {
+                    _archiveSearchQuery.value = needle
+                    _activeTab.value = NavTab.ARCHIVES
+                    _toastMessage.value = "መ/ቁ «$needle» አልተገኘም፤ በማህደር ፍለጋ ተሞልቷል።"
+                }
+            }
+
+            VoiceCommandAction.OPEN_NEXT_ARCHIVE_CASE -> {
+                navigateArchivedCaseByStep(step = +1)
+            }
+
+            VoiceCommandAction.OPEN_PREVIOUS_ARCHIVE_CASE -> {
+                navigateArchivedCaseByStep(step = -1)
+            }
+
+            VoiceCommandAction.NEW_CASE -> {
+                startNewCase()
+                _activeTab.value = NavTab.WORKSPACE
+                _showVoiceCommandModal.value = false
+                _toastMessage.value = feedback ?: "አዲስ መዝገብ ተከፍቷል።"
+            }
+
+            VoiceCommandAction.OPEN_TAB_WORKSPACE -> {
+                _activeTab.value = NavTab.WORKSPACE
+                _showVoiceCommandModal.value = false
+                _toastMessage.value = feedback ?: "ወደ መሥሪያ ቦታ ተሸጋግሯል።"
+            }
+
+            VoiceCommandAction.OPEN_TAB_COMPANION -> {
+                _activeTab.value = NavTab.COMPANION_CHAT
+                _showVoiceCommandModal.value = false
+                _toastMessage.value = feedback ?: "ወደ ወዳጄ Gemini ውይይት ተሸጋግሯል።"
+            }
+
+            VoiceCommandAction.OPEN_TAB_ARCHIVES -> {
+                _activeTab.value = NavTab.ARCHIVES
+                _showVoiceCommandModal.value = false
+                _toastMessage.value = feedback ?: "ወደ ማህደር ገጽ ተሸጋግሯል።"
+            }
+
+            VoiceCommandAction.RUN_TRIAGE -> {
+                _activeTab.value = NavTab.WORKSPACE
+                _showVoiceCommandModal.value = false
+                runCaseTriageEvaluation()
+            }
+
+            VoiceCommandAction.RUN_STEP1_SUMMARY -> {
+                _activeTab.value = NavTab.WORKSPACE
+                _showVoiceCommandModal.value = false
+                runStep1ExtractionOnly()
+            }
+
+            VoiceCommandAction.RUN_STEP2_DRAFT -> {
+                _activeTab.value = NavTab.WORKSPACE
+                _showVoiceCommandModal.value = false
+                proceedToStep2Drafting()
+            }
+
+            VoiceCommandAction.SAVE_TO_ARCHIVE -> {
+                saveCurrentDraftToArchive()
+                _showVoiceCommandModal.value = false
+            }
+
+            VoiceCommandAction.EXPORT_PDF -> {
+                val state = _workspace.value
+                val textToExport = state.draftText.ifBlank { state.step1Extraction }
+                _showVoiceCommandModal.value = false
+                exportPdf(state.fileNumber, state.caseType, textToExport)
+            }
+
+            VoiceCommandAction.OPEN_DOC_READER -> {
+                _showVoiceCommandModal.value = false
+                _pendingVoiceOpenReader.value = true
+            }
+
+            VoiceCommandAction.OPEN_DRIVE_SYNC -> {
+                _showVoiceCommandModal.value = false
+                _pendingVoiceOpenDriveSync.value = true
+            }
+
+            VoiceCommandAction.ASK_COMPANION,
+            VoiceCommandAction.UNKNOWN -> {
+                val spoken = cmd.query.ifBlank { cmd.transcript }.trim()
+                if (spoken.isNotBlank()) {
+                    _activeTab.value = NavTab.COMPANION_CHAT
+                    _showVoiceCommandModal.value = false
+                    sendCompanionMessage(spoken, fromVoice = true)
+                    _toastMessage.value = feedback ?: "ጥያቄው ወደ ወዳጄ Gemini ተልኳል።"
+                } else {
+                    _voiceCommandError.value = "ትዕዛዙን መረዳት አልተቻለም፤ እባክዎ ግልጽ አድርገው ይድገሙ።"
+                }
+            }
+        }
+    }
+
+    private fun navigateArchivedCaseByStep(step: Int) {
+        val cases = archivedCases.value
+        _showVoiceCommandModal.value = false
+        if (cases.isEmpty()) {
+            _toastMessage.value = "በማህደር ውስጥ የተቀመጠ መዝገብ የለም።"
+            return
+        }
+        val activeNum = _workspace.value.fileNumber.trim()
+        val currentIdx = if (activeNum.isNotBlank()) {
+            cases.indexOfFirst { it.fileNumber.trim().equals(activeNum, ignoreCase = true) }
+        } else {
+            -1
+        }
+        val targetIdx = when {
+            currentIdx < 0 && step >= 0 -> 0
+            currentIdx < 0 -> cases.lastIndex
+            else -> ((currentIdx + step) % cases.size + cases.size) % cases.size
+        }
+        val targetCase = cases[targetIdx]
+        loadArchiveIntoWorkspace(targetCase)
+        _toastMessage.value = "መ/ቁ ${targetCase.fileNumber.ifBlank { "---" }} (${targetIdx + 1}/${cases.size}) ተከፍቷል።"
     }
 
     fun clearCompanionChat() {
@@ -1227,7 +1611,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     fun applyInsightToJudgeDirection(insightText: String) {
         val snippet = insightText.trim().take(800)
         if (snippet.isBlank()) return
-        updateWorkspace { current ->
+        updateWorkspace(immediate = true) { current ->
             val combined = if (current.judgeDirection.isBlank()) {
                 snippet
             } else {
@@ -1274,7 +1658,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                         role = "model",
                         content = "የጠየቁት ማሻሻያ በረቂቁ ላይ ተካቷል።"
                     )
-                    updateWorkspace {
+                    updateWorkspace(immediate = true) {
                         it.copy(
                             draftText = revised,
                             chatMessages = updatedChat + replyMsg,
@@ -1598,8 +1982,15 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             _isSmartSearchingArchives.value = true
+            val currentSettings = settings.value
             try {
-                val matches = aiEngine.semanticSearchArchives(trimmed, allArchived)
+                val matches = aiEngine.semanticSearchArchives(
+                    query = trimmed,
+                    candidates = allArchived,
+                    customApiKey = currentSettings.customApiKey,
+                    useCustomKey = currentSettings.useCustomApiKey,
+                    modelOption = AiModelOption.fromModelId(currentSettings.preferredModelId)
+                )
                 _semanticMatches.value = matches.associateBy { it.caseId }
                 _semanticSearchActive.value = true
                 _toastMessage.value = if (matches.isEmpty()) {
@@ -1657,7 +2048,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         )
         _workspace.value = fresh
         _activeTab.value = NavTab.WORKSPACE
-        persistWorkspace(fresh)
+        persistWorkspace(fresh, immediate = true)
         _toastMessage.value = "መዝገቡ ወደ መሥሪያ ቦታ ተከፍቷል።"
     }
 
@@ -1807,14 +2198,21 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         return match?.groupValues?.getOrNull(1)?.trim()?.take(24).orEmpty()
     }
 
-    private fun updateWorkspace(transform: (WorkspaceUiState) -> WorkspaceUiState) {
+    private fun updateWorkspace(
+        immediate: Boolean = false,
+        transform: (WorkspaceUiState) -> WorkspaceUiState
+    ) {
         val updated = transform(_workspace.value)
         _workspace.value = updated
-        persistWorkspace(updated)
+        persistWorkspace(updated, immediate = immediate)
     }
 
-    private fun persistWorkspace(state: WorkspaceUiState) {
-        viewModelScope.launch {
+    private fun persistWorkspace(state: WorkspaceUiState, immediate: Boolean = false) {
+        persistWorkspaceJob?.cancel()
+        persistWorkspaceJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(600L)
+            }
             val saved = toEntity(state).copy(updatedAt = System.currentTimeMillis())
             repository.saveCase(saved)
             onCloudUpsert?.invoke(saved)
@@ -1865,7 +2263,13 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         super.onCleared()
         activeLiveJob?.cancel()
+        activeGenerationJob?.cancel()
+        activeCompanionJob?.cancel()
+        activeAudioJob?.cancel()
+        activeSpeechJob?.cancel()
         recordingTimerJob?.cancel()
+        persistWorkspaceJob?.cancel()
+        liveController.releaseSynchronously()
         voiceRecorder.stopSilently()
         audioPlayback.stop()
     }

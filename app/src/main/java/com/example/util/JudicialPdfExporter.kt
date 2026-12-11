@@ -12,6 +12,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.withTranslation
 import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -145,11 +146,10 @@ object JudicialPdfExporter {
                 if (lineEnd > lineStart) {
                     val clipTop = fullLayout.getLineTop(lineStart).toFloat()
                     val clipBottom = fullLayout.getLineBottom(lineEnd - 1).toFloat()
-                    canvas.save()
-                    canvas.translate(MARGIN_H, CONTENT_TOP - clipTop)
-                    canvas.clipRect(0f, clipTop, contentWidth.toFloat(), clipBottom)
-                    fullLayout.draw(canvas)
-                    canvas.restore()
+                    canvas.withTranslation(MARGIN_H, CONTENT_TOP - clipTop) {
+                        clipRect(0f, clipTop, contentWidth.toFloat(), clipBottom)
+                        fullLayout.draw(this)
+                    }
                 }
 
                 // Official Footer

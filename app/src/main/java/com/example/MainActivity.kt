@@ -30,6 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -50,7 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
@@ -71,19 +77,28 @@ import com.example.ui.components.ExpandableApiKeyCard
 import com.example.ui.components.JudicialHeroHeader
 import com.example.ui.screens.ArchivesScreen
 import com.example.ui.screens.CompanionChatScreen
+import com.example.ui.screens.DocViewerPayload
+import com.example.ui.screens.DocumentReaderModal
 import com.example.ui.screens.GoogleDriveSyncDialog
 import com.example.ui.screens.JudicialAuthScreen
 import com.example.ui.screens.JudicialLockOverlay
+import com.example.ui.screens.LegalCassationSearchModal
+import com.example.ui.screens.LegalSearchScope
 import com.example.ui.screens.SecuritySetupDialog
+import com.example.ui.screens.VoiceCommandModal
 import com.example.ui.screens.WorkspaceScreen
 import com.example.ui.screens.signOutFirebaseAndCredentials
+import com.example.ui.theme.ChamberMidnight
+import com.example.ui.theme.EmeraldTeal
 import com.example.ui.theme.JudicialAssistantTheme
 import com.example.ui.theme.JudicialGold
+import com.example.util.AudioPermissionHelper
 import com.example.util.JudicialNotificationHelper
 import com.example.viewmodel.CloudUiState
 import com.example.viewmodel.FirestoreSyncViewModel
 import com.example.viewmodel.JudicialViewModel
 import com.example.viewmodel.NavTab
+import com.example.viewmodel.VoiceRecordingTarget
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -244,6 +259,18 @@ fun JudicialAssistantApp(
     val isSmartSearchingArchives by viewModel.isSmartSearchingArchives.collectAsStateWithLifecycle()
     val semanticMatches by viewModel.semanticMatches.collectAsStateWithLifecycle()
     val semanticSearchActive by viewModel.semanticSearchActive.collectAsStateWithLifecycle()
+    val showLegalSearchModal by viewModel.showLegalSearchModal.collectAsStateWithLifecycle()
+    val legalSearchQuery by viewModel.legalSearchQuery.collectAsStateWithLifecycle()
+    val legalSearchScopeName by viewModel.legalSearchScopeName.collectAsStateWithLifecycle()
+    val legalSearchSiteFilter by viewModel.legalSearchSiteFilter.collectAsStateWithLifecycle()
+    val archiveSearchQuery by viewModel.archiveSearchQuery.collectAsStateWithLifecycle()
+    val showVoiceCommandModal by viewModel.showVoiceCommandModal.collectAsStateWithLifecycle()
+    val isProcessingVoiceCommand by viewModel.isProcessingVoiceCommand.collectAsStateWithLifecycle()
+    val lastVoiceCommandResult by viewModel.lastVoiceCommandResult.collectAsStateWithLifecycle()
+    val voiceCommandError by viewModel.voiceCommandError.collectAsStateWithLifecycle()
+    val pendingWebSearchUrl by viewModel.pendingWebSearchUrl.collectAsStateWithLifecycle()
+    val pendingVoiceOpenReader by viewModel.pendingVoiceOpenReader.collectAsStateWithLifecycle()
+    val pendingVoiceOpenDriveSync by viewModel.pendingVoiceOpenDriveSync.collectAsStateWithLifecycle()
     val liveSessionState by viewModel.liveSessionState.collectAsStateWithLifecycle()
     val liveInputTranscript by viewModel.liveInputTranscript.collectAsStateWithLifecycle()
     val liveOutputTranscript by viewModel.liveOutputTranscript.collectAsStateWithLifecycle()
@@ -255,11 +282,37 @@ fun JudicialAssistantApp(
     val firestoreSyncedCount = (cloudCasesState as? CloudUiState.Success)?.data?.size
     val firestoreError = (cloudCasesState as? CloudUiState.Error)?.message
 
+    val clipboardManager = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
+
     var isApiKeyPanelExpanded by rememberSaveable { mutableStateOf(false) }
     var showSecuritySetupDialog by remember { mutableStateOf(false) }
     var showDriveSyncDialog by remember { mutableStateOf(false) }
+    var activeDocViewerPayload by remember { mutableStateOf<DocViewerPayload?>(null) }
+    var pendingAudioPermissionTarget by remember { mutableStateOf<VoiceRecordingTarget?>(null) }
     var notificationsEnabled by remember {
         mutableStateOf(JudicialNotificationHelper.hasNotificationPermission(context))
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val tgt = pendingAudioPermissionTarget
+        pendingAudioPermissionTarget = null
+        if (granted && tgt != null) {
+            viewModel.startVoiceRecording(tgt)
+        } else {
+            viewModel.showToast("የማይክሮፎን ፈቃድ አልተሰጠም፤ ከስልኩ ቅንብር መፍቀድ ይችላሉ።")
+        }
+    }
+
+    fun launchVoiceWithPermission(target: VoiceRecordingTarget) {
+        if (AudioPermissionHelper.hasRecordAudioPermission(context)) {
+            viewModel.startVoiceRecording(target)
+        } else {
+            pendingAudioPermissionTarget = target
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -279,6 +332,38 @@ fun JudicialAssistantApp(
             !JudicialNotificationHelper.hasNotificationPermission(context)
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(pendingWebSearchUrl) {
+        val url = pendingWebSearchUrl
+        if (!url.isNullOrBlank()) {
+            viewModel.clearPendingWebSearchUrl()
+            runCatching { uriHandler.openUri(url) }
+                .onFailure { viewModel.showToast("ድረ-ገጹን መክፈት አልተቻለም።") }
+        }
+    }
+
+    LaunchedEffect(pendingVoiceOpenReader) {
+        if (pendingVoiceOpenReader) {
+            viewModel.clearPendingVoiceOpenReader()
+            val body = workspace.draftText.ifBlank { workspace.step1Extraction }.trim()
+            if (body.isNotBlank()) {
+                activeDocViewerPayload = DocViewerPayload(
+                    title = "መ/ቁ ${workspace.fileNumber.ifBlank { "---" }} • ${workspace.caseType.amharicLabel}",
+                    subtitle = "${workspace.ethiopianDate} • ዳኞች: ${workspace.judgesText}",
+                    bodyText = body
+                )
+            } else {
+                viewModel.showToast("በማንበቢያ ለመክፈት መጀመሪያ ረቂቅ ወይም ማጠቃለያ ይኑርዎት።")
+            }
+        }
+    }
+
+    LaunchedEffect(pendingVoiceOpenDriveSync) {
+        if (pendingVoiceOpenDriveSync) {
+            viewModel.clearPendingVoiceOpenDriveSync()
+            showDriveSyncDialog = true
         }
     }
 
@@ -322,7 +407,22 @@ fun JudicialAssistantApp(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            floatingActionButton = {
+                if (!isLocked) {
+                    FloatingActionButton(
+                        onClick = { viewModel.openVoiceCommandModal() },
+                        containerColor = EmeraldTeal,
+                        contentColor = ChamberMidnight,
+                        modifier = Modifier.testTag("global_voice_command_fab")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "የድምፅ ትዕዛዝ (Voice Command)"
+                        )
+                    }
+                }
+            }
         ) { innerPadding ->
             Box(
                 modifier = Modifier
@@ -363,7 +463,9 @@ fun JudicialAssistantApp(
                         onOpenSecuritySetup = { showSecuritySetupDialog = true },
                         onLockNow = { viewModel.lockNow() },
                         onToggleTheme = { viewModel.toggleThemeMode() },
-                        onSelectModel = { viewModel.selectPreferredModel(it) }
+                        onSelectModel = { viewModel.selectPreferredModel(it) },
+                        onOpenLegalSearchModal = { viewModel.openLegalSearchModal() },
+                        onOpenVoiceCommandModal = { viewModel.openVoiceCommandModal() }
                     )
 
                     ExpandableApiKeyCard(
@@ -434,6 +536,7 @@ fun JudicialAssistantApp(
                                     )
                                 },
                                 onSendRefinement = viewModel::sendRefinementMessage,
+                                onOpenDocViewer = { payload -> activeDocViewerPayload = payload },
                                 onNotify = viewModel::showToast
                             )
                         }
@@ -481,6 +584,8 @@ fun JudicialAssistantApp(
                                 onStopLiveSession = viewModel::stopLiveJudicialSession,
                                 onClearChat = viewModel::clearCompanionChat,
                                 onApplyInsightToDirection = viewModel::applyInsightToJudgeDirection,
+                                onOpenLegalSearchModal = { viewModel.openLegalSearchModal() },
+                                onOpenDocViewer = { payload -> activeDocViewerPayload = payload },
                                 onNotify = viewModel::showToast
                             )
                         }
@@ -488,11 +593,16 @@ fun JudicialAssistantApp(
                         NavTab.ARCHIVES -> {
                             ArchivesScreen(
                                 archivedCases = archivedCases,
+                                searchQuery = archiveSearchQuery,
                                 isImporting = isImporting,
                                 importStatus = importStatus,
                                 isSmartSearching = isSmartSearchingArchives,
                                 semanticMatches = semanticMatches,
                                 semanticSearchActive = semanticSearchActive,
+                                isRecordingAudio = isRecordingAudio,
+                                recordingDurationSec = recordingDurationSec,
+                                recordingTarget = recordingTarget,
+                                isTranscribingAudio = isTranscribingAudio,
                                 archiveLockEnabled = settings.archiveLockEnabled,
                                 isArchiveUnlocked = isArchiveUnlocked,
                                 hasPasscodeConfigured = settings.passcodeHash.isNotBlank(),
@@ -500,6 +610,11 @@ fun JudicialAssistantApp(
                                 onArchiveBiometricSuccess = viewModel::unlockArchiveWithBiometric,
                                 onDisableArchiveLockFallback = viewModel::disableArchiveLockFallback,
                                 onLockArchiveNow = viewModel::lockArchiveNow,
+                                onSearchQueryChange = viewModel::updateArchiveSearchQuery,
+                                onStartVoiceSearch = {
+                                    launchVoiceWithPermission(VoiceRecordingTarget.ARCHIVE_SEARCH_DICTATION)
+                                },
+                                onStopVoiceSearch = viewModel::stopVoiceRecordingAndProcess,
                                 onImportFiles = viewModel::importArchiveFiles,
                                 onAddPastedCase = viewModel::addPastedArchiveCase,
                                 onRunSemanticSearch = viewModel::runSemanticArchiveSearch,
@@ -514,7 +629,9 @@ fun JudicialAssistantApp(
                                         caseType = CaseType.fromName(entity.caseType),
                                         text = entity.draftText
                                     )
-                                }
+                                },
+                                onOpenDocViewer = { payload -> activeDocViewerPayload = payload },
+                                onOpenLegalSearchModal = { viewModel.openLegalSearchModal() }
                             )
                         }
                     }
@@ -619,6 +736,85 @@ fun JudicialAssistantApp(
             },
             onToggleAutoSync = viewModel::setAutoDriveSync,
             onDismiss = { showDriveSyncDialog = false }
+        )
+    }
+
+    if (showLegalSearchModal) {
+        val parsedScope = runCatching { LegalSearchScope.valueOf(legalSearchScopeName) }
+            .getOrDefault(LegalSearchScope.ALL)
+        LegalCassationSearchModal(
+            archivedCases = archivedCases,
+            query = legalSearchQuery,
+            scope = parsedScope,
+            siteFilter = legalSearchSiteFilter,
+            isRecordingVoice = isRecordingAudio && recordingTarget == VoiceRecordingTarget.LEGAL_SEARCH_DICTATION,
+            recordingDurationSec = recordingDurationSec,
+            isTranscribingVoice = isTranscribingAudio,
+            onQueryChange = viewModel::updateLegalSearchQuery,
+            onScopeChange = { newScope -> viewModel.updateLegalSearchScopeName(newScope.name) },
+            onSiteFilterChange = viewModel::updateLegalSearchSiteFilter,
+            onStartVoiceSearch = {
+                launchVoiceWithPermission(VoiceRecordingTarget.LEGAL_SEARCH_DICTATION)
+            },
+            onStopVoiceSearch = viewModel::stopVoiceRecordingAndProcess,
+            onOpenDocViewer = { payload -> activeDocViewerPayload = payload },
+            onCopyText = { txt ->
+                clipboardManager.setText(AnnotatedString(txt))
+                viewModel.showToast("የፍለጋ ውጤቶች ወደ ቅንጥብ ሰሌዳ ተቀድተዋል።")
+            },
+            onSearchGoogleWeb = { builtQuery ->
+                val searchUrl = "https://www.google.com/search?q=" + android.net.Uri.encode(builtQuery)
+                runCatching { uriHandler.openUri(searchUrl) }
+                    .onFailure { viewModel.showToast("ድረ-ገጹን መክፈት አልተቻለም።") }
+            },
+            onSendToCompanionChat = { builtQuery, rawQuery ->
+                viewModel.dismissLegalSearchModal()
+                activeDocViewerPayload = null
+                viewModel.sendLegalSearchToCompanion(builtQuery, rawQuery)
+                scope.launch { scrollState.animateScrollTo(0) }
+            },
+            onDismiss = viewModel::dismissLegalSearchModal
+        )
+    }
+
+    if (showVoiceCommandModal) {
+        VoiceCommandModal(
+            isRecording = isRecordingAudio && recordingTarget == VoiceRecordingTarget.GLOBAL_VOICE_COMMAND,
+            recordingDurationSec = recordingDurationSec,
+            isProcessing = isProcessingVoiceCommand,
+            lastResult = lastVoiceCommandResult,
+            errorText = voiceCommandError,
+            onStartRecording = {
+                launchVoiceWithPermission(VoiceRecordingTarget.GLOBAL_VOICE_COMMAND)
+            },
+            onStopRecording = viewModel::stopVoiceRecordingAndProcess,
+            onCancelRecording = viewModel::cancelVoiceRecording,
+            onRunQuickCommandText = viewModel::executeVoiceCommandText,
+            onDismiss = viewModel::dismissVoiceCommandModal
+        )
+    }
+
+    activeDocViewerPayload?.let { docPayload ->
+        DocumentReaderModal(
+            payload = docPayload,
+            onCopyText = { txt ->
+                clipboardManager.setText(AnnotatedString(txt))
+                viewModel.showToast("የሰነዱ ጽሁፍ ተቀድቷል።")
+            },
+            onSendToCompanion = { sentPayload ->
+                activeDocViewerPayload = null
+                viewModel.dismissLegalSearchModal()
+                viewModel.sendDocumentExcerptToCompanion(sentPayload.title, sentPayload.bodyText)
+                scope.launch { scrollState.animateScrollTo(0) }
+            },
+            onExportPdf = { entity ->
+                viewModel.exportPdf(
+                    fileNumber = entity.fileNumber,
+                    caseType = CaseType.fromName(entity.caseType),
+                    text = entity.draftText
+                )
+            },
+            onDismiss = { activeDocViewerPayload = null }
         )
     }
 }

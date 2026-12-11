@@ -73,7 +73,15 @@ object JudicialNotificationHelper {
     }
 
     private fun showNotification(context: Context, id: Int, title: String, body: String) {
-        if (!hasNotificationPermission(context)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         ensureChannel(context)
 
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -95,8 +103,10 @@ object JudicialNotificationHelper {
             .setContentIntent(pendingIntent)
             .build()
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(id, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently by user
         }
     }
 }

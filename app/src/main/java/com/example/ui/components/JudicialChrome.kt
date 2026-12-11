@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Visibility
@@ -110,7 +112,9 @@ fun JudicialHeroHeader(
     onOpenSecuritySetup: () -> Unit,
     onLockNow: () -> Unit,
     onToggleTheme: () -> Unit,
-    onSelectModel: (AiModelOption) -> Unit
+    onSelectModel: (AiModelOption) -> Unit,
+    onOpenLegalSearchModal: () -> Unit,
+    onOpenVoiceCommandModal: () -> Unit
 ) {
     var modelMenuExpanded by remember { mutableStateOf(false) }
     val selectedModel = AiModelOption.fromModelId(settings.preferredModelId)
@@ -286,6 +290,24 @@ fun JudicialHeroHeader(
                 },
                 modifier = Modifier.testTag("google_drive_sync_chip"),
                 onClick = onOpenDriveSyncDialog
+            )
+
+            // Legal, Cassation & Training Records Search Modal chip
+            StatusPillChip(
+                text = "ሰበር/ሕግ ፍለጋ",
+                icon = Icons.Default.Balance,
+                accentColor = JudicialGold,
+                modifier = Modifier.testTag("header_legal_search_chip"),
+                onClick = onOpenLegalSearchModal
+            )
+
+            // Voice Command & Dictation Modal chip
+            StatusPillChip(
+                text = "በድምጽ እዘዝ",
+                icon = Icons.Default.Mic,
+                accentColor = EmeraldTeal,
+                modifier = Modifier.testTag("header_voice_command_chip"),
+                onClick = onOpenVoiceCommandModal
             )
 
             // API Key / Provider toggle chip

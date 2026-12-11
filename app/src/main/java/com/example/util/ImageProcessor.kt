@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import androidx.core.graphics.scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,7 +59,7 @@ object ImageProcessor {
                     if (bitmap.width > MAX_WIDTH) {
                         val ratio = MAX_WIDTH.toFloat() / bitmap.width.toFloat()
                         val targetHeight = (bitmap.height * ratio).toInt().coerceAtLeast(1)
-                        val scaled = Bitmap.createScaledBitmap(bitmap, MAX_WIDTH, targetHeight, true)
+                        val scaled = bitmap.scale(MAX_WIDTH, targetHeight)
                         if (scaled !== bitmap) {
                             bitmap.recycle()
                             bitmap = scaled

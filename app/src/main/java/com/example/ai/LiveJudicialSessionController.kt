@@ -17,10 +17,13 @@ import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.liveGenerationConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -141,6 +144,16 @@ class LiveJudicialSessionController {
             runCatching { session.close() }
         }
         _sessionState.value = LiveSessionUiState.Idle
+    }
+
+    fun releaseSynchronously() {
+        val session = activeSession ?: return
+        activeSession = null
+        _sessionState.value = LiveSessionUiState.Idle
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { session.stopAudioConversation() }
+            runCatching { session.close() }
+        }
     }
 
     fun clearError() {

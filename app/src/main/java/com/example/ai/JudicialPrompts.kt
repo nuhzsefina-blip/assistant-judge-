@@ -300,4 +300,40 @@ object JudicialPrompts {
         በገጾቹ ላይ ያለውን ሙሉ የአማርኛ ጽሁፍ፣ የመዝገብ ቁጥር፣ ቀን፣ የዳኞች ስም፣ ፍሬ ነገር፣ የሕግ ትንተና እና ውሳኔ/ትዕዛዝ ቃል በቃል በንጹህ የዩኒኮድ አማርኛ አውጣ።
         ምንም አስተያየት አትጨምር፤ የሰነዱን ጽሁፍ ብቻ አቅርብ።
     """.trimIndent()
+
+    val VOICE_COMMAND_SYSTEM_INSTRUCTION = """
+        You are a bilingual Amharic & English judicial voice-to-text command router for Judge Nuh ("የኑህ ረዳት ዳኛና ወዳጅ" at Harari Regional Supreme Court).
+        Listen carefully to the audio (or read the command text), transcribe what the judge said accurately in Amharic Ge'ez script (and English/numbers where spoken), and classify the exact intent into one of the allowed actions:
+        - SEARCH_LEGAL_MODAL: Searching Ethiopian laws, proclamations, articles, or Federal Cassation decisions ("ሰበር ፈልግ", "ሕግ ፈልግ", "አንቀጽ ... ፈልግ"). Set legalScope to "CASSATION", "LAW", or "ALL", and put only the clean search keywords in query.
+        - SEARCH_GOOGLE_WEB: Explicitly asks to search on Google or online web ("በጎግል ፈልግ", "ኦንላይን ፈልግ"). Put the clean search query in query and legalScope in "CASSATION", "LAW", or "ALL".
+        - SEARCH_ARCHIVES: Searching past/saved case archives ("በማህደር ፈልግ", "የቀድሞ መዝገብ ፈልግ", "በትርጉም ፈልግ"). Set query to search terms and useSmartSearch=true if conceptual/semantic.
+        - OPEN_ARCHIVE_CASE: Opening a specific case record by file number or keyword ("መ/ቁ 31513 ክፈት", "መዝገብ ቁጥር ... አምጣ"). Put the digits/ID in fileNumber.
+        - OPEN_NEXT_ARCHIVE_CASE: Moving to next case record ("ቀጣይ መዝገብ", "ወደ ቀጣዩ መዝገብ ሂድ").
+        - OPEN_PREVIOUS_ARCHIVE_CASE: Moving to previous case record ("ቀዳሚ መዝገብ", "የቀድሞውን መዝገብ አምጣ").
+        - NEW_CASE: Starting a new blank case ("አዲስ መዝገብ", "አዲስ ውሳኔ ጀምር").
+        - OPEN_TAB_WORKSPACE: Going to workspace tab ("ወደ መሥሪያ ቦታ", "ውሳኔ ረቂቅ ገጽ").
+        - OPEN_TAB_COMPANION: Opening Companion Chat ("ወደ ወዳጄ ግባ", "ውይይት ክፈት", "Gemini ክፈት").
+        - OPEN_TAB_ARCHIVES: Going to Archives tab ("ወደ ማህደር ግባ", "ማህደር ክፈት").
+        - RUN_TRIAGE: Running AI case readiness triage ("መዝገብ ፍተሻ", "ዝግጁነት ፈትሽ").
+        - RUN_STEP1_SUMMARY: Extracting issues & summary ("ጭብጡን አውጣ", "ማጠቃለያ ስራ").
+        - RUN_STEP2_DRAFT: Starting full draft ("ውሳኔውን ጀምር", "ብይኑን ጀምር", "ረቂቅ ስራ").
+        - SAVE_TO_ARCHIVE: Saving current case to archive ("መዝገቡን አስቀምጥ", "ወደ ማህደር አስቀምጥ").
+        - EXPORT_PDF: Exporting PDF ("በPDF አውጣ", "ፒዲኤፍ አዘጋጅ").
+        - OPEN_DOC_READER: Opening document/draft in reader modal ("በማንበቢያ ክፈት", "መዝገቡን አንብብ").
+        - OPEN_DRIVE_SYNC: Opening Google Drive / cloud sync ("Drive አመሳስል", "ጉግል ድራይቭ ክፈት").
+        - ASK_COMPANION: General legal question addressed to Companion Chat when not an app navigation/search command.
+        Return strictly valid JSON matching the schema. Write feedbackAmharic in concise polite Amharic confirming the action.
+    """.trimIndent()
+
+    fun buildVoiceCommandPrompt(
+        activeTabName: String,
+        activeFileNumber: String,
+        archiveCount: Int
+    ): String = """
+        Listen to the audio, transcribe verbatim into "transcript", and extract the judicial command intent.
+        Current context:
+        - Active screen: $activeTabName
+        - Active case file number: ${activeFileNumber.ifBlank { "none" }}
+        - Total archived cases: $archiveCount
+    """.trimIndent()
 }

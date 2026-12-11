@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import androidx.core.graphics.createBitmap
 import com.example.data.AttachedDocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -233,11 +234,7 @@ object DocumentImporter {
                             val targetWidth = 1150
                             val scale = targetWidth.toFloat() / page.width.coerceAtLeast(1)
                             val targetHeight = (page.height * scale).toInt().coerceAtLeast(1)
-                            val bitmap = Bitmap.createBitmap(
-                                targetWidth,
-                                targetHeight,
-                                Bitmap.Config.ARGB_8888
-                            )
+                            val bitmap = createBitmap(targetWidth, targetHeight)
                             val canvas = Canvas(bitmap)
                             canvas.drawColor(Color.WHITE)
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

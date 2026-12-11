@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -147,6 +148,8 @@ fun CompanionChatScreen(
     onStopLiveSession: () -> Unit,
     onClearChat: () -> Unit,
     onApplyInsightToDirection: (String) -> Unit,
+    onOpenLegalSearchModal: () -> Unit,
+    onOpenDocViewer: (DocViewerPayload) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -474,6 +477,35 @@ fun CompanionChatScreen(
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (attachedDocs.isNotEmpty()) EmeraldTeal else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    // Legal, Cassation & Training Records Search Modal button
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = JudicialGoldTint,
+                        border = BorderStroke(1.dp, JudicialGold.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenLegalSearchModal)
+                            .testTag("companion_legal_search_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Balance,
+                                contentDescription = "የሰበርና ሕግ ፍለጋ",
+                                tint = JudicialGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "ሰበርና ሕግ ፍለጋ",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = JudicialGold
                             )
                         }
                     }
@@ -1122,7 +1154,18 @@ fun CompanionChatScreen(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = EmeraldTealTint,
-                        border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.55f))
+                        border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onOpenDocViewer(
+                                    DocViewerPayload(
+                                        title = doc.fileName,
+                                        subtitle = if (doc.isPdf) "PDF ሰነድ (${doc.pageCountEstimate} ገጾች)" else "የተጫነ ሰነድ",
+                                        bodyText = doc.extractedText
+                                    )
+                                )
+                            }
                     ) {
                         Row(
                             modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),

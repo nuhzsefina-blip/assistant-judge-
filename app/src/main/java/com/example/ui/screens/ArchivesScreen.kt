@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,17 +28,21 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +78,7 @@ import com.example.data.SemanticArchiveMatch
 import com.example.ui.theme.ChamberInputBg
 import com.example.ui.theme.ChamberMidnight
 import com.example.ui.theme.CoralDanger
+import com.example.ui.theme.CoralDangerTint
 import com.example.ui.theme.DefendantBlue
 import com.example.ui.theme.DefendantBlueTint
 import com.example.ui.theme.EmeraldTeal
@@ -80,15 +86,21 @@ import com.example.ui.theme.EmeraldTealTint
 import com.example.ui.theme.JudicialGold
 import com.example.ui.theme.JudicialGoldTint
 import com.example.ui.theme.NotoSerifEthiopicFamily
+import com.example.viewmodel.VoiceRecordingTarget
 
 @Composable
 fun ArchivesScreen(
     archivedCases: List<CaseEntity>,
+    searchQuery: String,
     isImporting: Boolean,
     importStatus: String?,
     isSmartSearching: Boolean,
     semanticMatches: Map<String, SemanticArchiveMatch>,
     semanticSearchActive: Boolean,
+    isRecordingAudio: Boolean,
+    recordingDurationSec: Int,
+    recordingTarget: VoiceRecordingTarget?,
+    isTranscribingAudio: Boolean,
     archiveLockEnabled: Boolean,
     isArchiveUnlocked: Boolean,
     hasPasscodeConfigured: Boolean,
@@ -96,6 +108,9 @@ fun ArchivesScreen(
     onArchiveBiometricSuccess: () -> Unit,
     onDisableArchiveLockFallback: () -> Unit,
     onLockArchiveNow: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onStartVoiceSearch: () -> Unit,
+    onStopVoiceSearch: () -> Unit,
     onImportFiles: (List<Uri>, CaseType) -> Unit,
     onAddPastedCase: (String, String, String, CaseType, String, Boolean) -> Unit,
     onRunSemanticSearch: (String) -> Unit,
@@ -104,7 +119,9 @@ fun ArchivesScreen(
     onToggleStyleReference: (CaseEntity) -> Unit,
     onDeleteArchiveItem: (String) -> Unit,
     onLoadIntoWorkspace: (CaseEntity) -> Unit,
-    onExportPdf: (CaseEntity) -> Unit
+    onExportPdf: (CaseEntity) -> Unit,
+    onOpenDocViewer: (DocViewerPayload) -> Unit,
+    onOpenLegalSearchModal: () -> Unit
 ) {
     if (archiveLockEnabled && !isArchiveUnlocked) {
         ArchiveBiometricGate(
@@ -117,10 +134,10 @@ fun ArchivesScreen(
     }
 
     var selectedUploadTag by remember { mutableStateOf(CaseType.DIRECT) }
-    var searchQuery by remember { mutableStateOf("") }
     var filterType by remember { mutableStateOf<CaseType?>(null) }
     var showPasteDialog by remember { mutableStateOf(false) }
     var selectedCase by remember { mutableStateOf<CaseEntity?>(null) }
+    val isRecordingArchiveVoice = isRecordingAudio && recordingTarget == VoiceRecordingTarget.ARCHIVE_SEARCH_DICTATION
 
     val multiFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -184,6 +201,9 @@ fun ArchivesScreen(
                         isSmartSearching = isSmartSearching,
                         semanticMatches = semanticMatches,
                         semanticSearchActive = semanticSearchActive,
+                        isRecordingVoiceSearch = isRecordingArchiveVoice,
+                        recordingDurationSec = recordingDurationSec,
+                        isTranscribingAudio = isTranscribingAudio,
                         archiveLockEnabled = archiveLockEnabled,
                         selectedCaseId = activeDetail?.id,
                         onLockArchiveNow = onLockArchiveNow,
@@ -199,16 +219,19 @@ fun ArchivesScreen(
                         },
                         onOpenPasteDialog = { showPasteDialog = true },
                         onSearchQueryChange = {
-                            searchQuery = it
+                            onSearchQueryChange(it)
                             if (semanticSearchActive) onClearSemanticSearch()
                         },
+                        onStartVoiceSearch = onStartVoiceSearch,
+                        onStopVoiceSearch = onStopVoiceSearch,
                         onRunSmartSearch = { onRunSemanticSearch(searchQuery) },
                         onMatchActiveCase = onMatchWithActiveCase,
                         onClearSmartSearch = {
-                            searchQuery = ""
+                            onSearchQueryChange("")
                             onClearSemanticSearch()
                         },
                         onFilterTypeSelect = { filterType = it },
+                        onOpenLegalSearchModal = onOpenLegalSearchModal,
                         onSelectCase = { selectedCase = it },
                         onDeleteCase = onDeleteArchiveItem
                     )
@@ -221,7 +244,8 @@ fun ArchivesScreen(
                         semanticMatch = detailItem?.let { semanticMatches[it.id] },
                         onToggleStyleReference = onToggleStyleReference,
                         onLoadIntoWorkspace = onLoadIntoWorkspace,
-                        onExportPdf = onExportPdf
+                        onExportPdf = onExportPdf,
+                        onOpenDocViewer = onOpenDocViewer
                     )
                 }
             }
@@ -242,6 +266,9 @@ fun ArchivesScreen(
                     isSmartSearching = isSmartSearching,
                     semanticMatches = semanticMatches,
                     semanticSearchActive = semanticSearchActive,
+                    isRecordingVoiceSearch = isRecordingArchiveVoice,
+                    recordingDurationSec = recordingDurationSec,
+                    isTranscribingAudio = isTranscribingAudio,
                     archiveLockEnabled = archiveLockEnabled,
                     selectedCaseId = activeDetail?.id,
                     onLockArchiveNow = onLockArchiveNow,
@@ -257,16 +284,19 @@ fun ArchivesScreen(
                     },
                     onOpenPasteDialog = { showPasteDialog = true },
                     onSearchQueryChange = {
-                        searchQuery = it
+                        onSearchQueryChange(it)
                         if (semanticSearchActive) onClearSemanticSearch()
                     },
+                    onStartVoiceSearch = onStartVoiceSearch,
+                    onStopVoiceSearch = onStopVoiceSearch,
                     onRunSmartSearch = { onRunSemanticSearch(searchQuery) },
                     onMatchActiveCase = onMatchWithActiveCase,
                     onClearSmartSearch = {
-                        searchQuery = ""
+                        onSearchQueryChange("")
                         onClearSemanticSearch()
                     },
                     onFilterTypeSelect = { filterType = it },
+                    onOpenLegalSearchModal = onOpenLegalSearchModal,
                     onSelectCase = { selectedCase = it },
                     onDeleteCase = onDeleteArchiveItem
                 )
@@ -308,7 +338,11 @@ fun ArchivesScreen(
                                     selectedCase = null
                                     onLoadIntoWorkspace(it)
                                 },
-                                onExportPdf = onExportPdf
+                                onExportPdf = onExportPdf,
+                                onOpenDocViewer = { payload ->
+                                    selectedCase = null
+                                    onOpenDocViewer(payload)
+                                }
                             )
                         }
                     }
@@ -340,6 +374,9 @@ private fun ArchivesListPane(
     isSmartSearching: Boolean,
     semanticMatches: Map<String, SemanticArchiveMatch>,
     semanticSearchActive: Boolean,
+    isRecordingVoiceSearch: Boolean,
+    recordingDurationSec: Int,
+    isTranscribingAudio: Boolean,
     archiveLockEnabled: Boolean,
     selectedCaseId: String?,
     onLockArchiveNow: () -> Unit,
@@ -347,10 +384,13 @@ private fun ArchivesListPane(
     onLaunchMultiFilePicker: () -> Unit,
     onOpenPasteDialog: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onStartVoiceSearch: () -> Unit,
+    onStopVoiceSearch: () -> Unit,
     onRunSmartSearch: () -> Unit,
     onMatchActiveCase: () -> Unit,
     onClearSmartSearch: () -> Unit,
     onFilterTypeSelect: (CaseType?) -> Unit,
+    onOpenLegalSearchModal: () -> Unit,
     onSelectCase: (CaseEntity) -> Unit,
     onDeleteCase: (String) -> Unit
 ) {
@@ -537,24 +577,86 @@ private fun ArchivesListPane(
         }
     }
 
-    // 3. Search, Semantic Smart Search & Case Type Filter Row
+    // 3. Search (with Voice-to-Text Mic), Semantic Smart Search & Case Type Filter Row
     OutlinedTextField(
         value = searchQuery,
         onValueChange = onSearchQueryChange,
-        placeholder = { Text("በመዝገብ ቁጥር፣ በዳኛ ወይም በሕግ ሀሳብ ፈልግ...") },
+        placeholder = { Text("በመዝገብ ቁጥር፣ በዳኛ ወይም በሕግ ሀሳብ ፈልግ (ወይም በ🎤 ይናገሩ)...") },
         leadingIcon = {
             Icon(Icons.Default.Search, contentDescription = "ፈልግ", tint = JudicialGold)
+        },
+        trailingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (searchQuery.isNotEmpty() && !isRecordingVoiceSearch) {
+                    IconButton(
+                        onClick = { onSearchQueryChange("") },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "አጽዳ", tint = CoralDanger)
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        if (isRecordingVoiceSearch) onStopVoiceSearch() else onStartVoiceSearch()
+                    },
+                    enabled = !isTranscribingAudio,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("archive_search_voice_mic_btn")
+                ) {
+                    when {
+                        isTranscribingAudio -> CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = JudicialGold
+                        )
+                        isRecordingVoiceSearch -> Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = "የድምፅ ፍለጋ አቁም",
+                            tint = CoralDanger
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "በድምጽ በማህደር ፈልግ (Voice-to-Text)",
+                            tint = EmeraldTeal
+                        )
+                    }
+                }
+            }
         },
         singleLine = true,
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = JudicialGold,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+            focusedBorderColor = if (isRecordingVoiceSearch) CoralDanger else JudicialGold,
+            unfocusedBorderColor = if (isRecordingVoiceSearch) CoralDanger else MaterialTheme.colorScheme.outline
         ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("archive_search_input")
     )
+
+    AnimatedVisibility(visible = isRecordingVoiceSearch || isTranscribingAudio) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (isRecordingVoiceSearch) CoralDangerTint else DefendantBlueTint,
+            border = BorderStroke(
+                1.dp,
+                if (isRecordingVoiceSearch) CoralDanger.copy(alpha = 0.7f) else DefendantBlue.copy(alpha = 0.7f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (isRecordingVoiceSearch) {
+                    "🔴 በማህደር የሚፈለገውን ይናገሩ (${recordingDurationSec}s) — ሲጨርሱ ⏹ ይንኩ"
+                } else {
+                    "🎙️ ድምፁን ወደ የማህደር ፍለጋ ጽሁፍ በመቀየር ላይ..."
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isRecordingVoiceSearch) CoralDanger else DefendantBlue,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+    }
 
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -599,6 +701,22 @@ private fun ArchivesListPane(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text("ከአሁኑ መዝገብ ጋር አዛምድ", color = EmeraldTeal, style = MaterialTheme.typography.labelMedium)
+        }
+
+        OutlinedButton(
+            onClick = onOpenLegalSearchModal,
+            border = BorderStroke(1.dp, JudicialGold.copy(alpha = 0.7f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.testTag("archive_open_legal_search_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.Balance,
+                contentDescription = null,
+                tint = JudicialGold,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("ሰበር/ሕግ እና ኦንላይን ፍለጋ", color = JudicialGold, style = MaterialTheme.typography.labelMedium)
         }
 
         if (semanticSearchActive) {
@@ -849,7 +967,8 @@ private fun ArchiveDetailPane(
     semanticMatch: SemanticArchiveMatch?,
     onToggleStyleReference: (CaseEntity) -> Unit,
     onLoadIntoWorkspace: (CaseEntity) -> Unit,
-    onExportPdf: (CaseEntity) -> Unit
+    onExportPdf: (CaseEntity) -> Unit,
+    onOpenDocViewer: (DocViewerPayload) -> Unit
 ) {
     if (item == null) {
         Surface(
@@ -955,6 +1074,30 @@ private fun ArchiveDetailPane(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(if (item.isStyleReference) "የስልት ናሙና ነው" else "የስልት ናሙና አድርግ")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        onOpenDocViewer(
+                            DocViewerPayload(
+                                title = "መ/ቁ ${item.fileNumber.ifBlank { "---" }} • ${type.amharicLabel} (${item.sourceFormat})",
+                                subtitle = "${item.ethiopianDate} • ዳኞች: ${item.judgesText}",
+                                bodyText = item.draftText,
+                                caseEntity = item
+                            )
+                        )
+                    },
+                    border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MenuBook,
+                        contentDescription = null,
+                        tint = DefendantBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("በማንበቢያ ክፈት", color = DefendantBlue)
                 }
 
                 OutlinedButton(

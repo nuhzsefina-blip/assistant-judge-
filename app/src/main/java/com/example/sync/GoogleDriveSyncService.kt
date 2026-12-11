@@ -11,6 +11,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.data.CaseEntity
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -95,6 +96,8 @@ class GoogleDriveSyncService(private val context: Context) {
         return try {
             val result = cm.getCredential(context, request)
             handleGoogleCredential(result.credential)
+        } catch (_: NoCredentialException) {
+            null
         } catch (_: Exception) {
             null
         }
@@ -121,6 +124,11 @@ class GoogleDriveSyncService(private val context: Context) {
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
             Result.failure(IllegalStateException("የGoogle መግቢያ ተሰርዟል።"))
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google credentials available: ${e.message}", e)
+            Result.failure(
+                IllegalStateException("በስልኩ ላይ የGoogle መለያ አልተገኘም። እባክዎ በስልኩ ቅንብር (Settings) ውስጥ Google መለያ ያክሉ።")
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
