@@ -45,8 +45,10 @@ import com.example.util.JudicialNotificationHelper
 import com.example.util.JudicialPdfExporter
 import com.example.util.VoiceRecorderController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -59,6 +61,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "JudicialViewModel"
 
@@ -214,6 +217,8 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     val voiceEngineError: StateFlow<String?> = _voiceEngineError.asStateFlow()
 
     private var voiceSessionToken: Long = 0L
+    private val prefetchedAudioCache = ConcurrentHashMap<Int, ByteArray>()
+    private var prefetchInFlight: Pair<Int, Deferred<Result<ByteArray>>>? = null
 
     private val _isTriagingCase = MutableStateFlow(false)
     val isTriagingCase: StateFlow<Boolean> = _isTriagingCase.asStateFlow()
@@ -1189,6 +1194,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
         val token = ++voiceSessionToken
         activeSpeechJob?.cancel()
+        clearVoicePrefetchCache()
         audioPlayback.stop()
         _speakingMsgTimestamp.value = sourceId.removePrefix("companion_").toLongOrNull()
 
@@ -1204,10 +1210,57 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         playVoiceChunkAt(safeIndex, token)
     }
 
+    private fun clearVoicePrefetchCache(exceptIndex: Int? = null) {
+        val currentInFlight = prefetchInFlight
+        if (currentInFlight != null && currentInFlight.first != exceptIndex) {
+            currentInFlight.second.cancel()
+            prefetchInFlight = null
+        }
+        val keys = prefetchedAudioCache.keys.toList()
+        for (idx in keys) {
+            if (idx != exceptIndex) {
+                prefetchedAudioCache.remove(idx)
+            }
+        }
+    }
+
+    private fun prefetchNextVoiceChunk(currentIndex: Int, token: Long) {
+        if (token != voiceSessionToken) return
+        val queue = _voiceQueueState.value
+        val nextIndex = currentIndex + 1
+        if (nextIndex !in queue.chunks.indices) return
+        if (prefetchedAudioCache.containsKey(nextIndex) || prefetchInFlight?.first == nextIndex) return
+
+        prefetchInFlight?.second?.cancel()
+        val nextText = queue.chunks[nextIndex]
+        val currentSettings = settings.value
+        val deferred = viewModelScope.async {
+            aiEngine.synthesizeSpeechWav(
+                textToSpeak = nextText,
+                voiceName = "Charon",
+                customApiKey = currentSettings.customApiKey,
+                useCustomKey = currentSettings.useCustomApiKey
+            )
+        }
+        prefetchInFlight = nextIndex to deferred
+        viewModelScope.launch {
+            val res = runCatching { deferred.await() }.getOrNull()
+            if (prefetchInFlight?.second === deferred) {
+                prefetchInFlight = null
+            }
+            if (token == voiceSessionToken && res != null && res.isSuccess) {
+                res.getOrNull()?.let { wav ->
+                    prefetchedAudioCache[nextIndex] = wav
+                }
+            }
+        }
+    }
+
     private fun playVoiceChunkAt(index: Int, token: Long) {
         if (token != voiceSessionToken) return
         val queue = _voiceQueueState.value
         if (index !in queue.chunks.indices) {
+            clearVoicePrefetchCache()
             _voiceStatus.value = NuhVoiceStatus.IDLE
             _isSynthesizingSpeech.value = false
             _isPlayingSpeech.value = false
@@ -1225,20 +1278,37 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             currentIndex = index,
             currentChunkText = chunkText
         )
-        _voiceStatus.value = NuhVoiceStatus.LOADING
         _voiceEngineError.value = null
-        _isSynthesizingSpeech.value = true
         _isPlayingSpeech.value = false
+
+        val cachedWav = prefetchedAudioCache.remove(index)
+        if (cachedWav == null) {
+            _voiceStatus.value = NuhVoiceStatus.LOADING
+            _isSynthesizingSpeech.value = true
+        }
 
         activeSpeechJob?.cancel()
         activeSpeechJob = viewModelScope.launch {
-            val currentSettings = settings.value
-            val result = aiEngine.synthesizeSpeechWav(
-                textToSpeak = chunkText,
-                voiceName = "Charon",
-                customApiKey = currentSettings.customApiKey,
-                useCustomKey = currentSettings.useCustomApiKey
-            )
+            val result: Result<ByteArray> = if (cachedWav != null) {
+                Result.success(cachedWav)
+            } else {
+                val matchingInFlight = prefetchInFlight?.takeIf { it.first == index }?.second
+                if (matchingInFlight != null) {
+                    val res = matchingInFlight.await()
+                    if (prefetchInFlight?.second === matchingInFlight) {
+                        prefetchInFlight = null
+                    }
+                    res
+                } else {
+                    val currentSettings = settings.value
+                    aiEngine.synthesizeSpeechWav(
+                        textToSpeak = chunkText,
+                        voiceName = "Charon",
+                        customApiKey = currentSettings.customApiKey,
+                        useCustomKey = currentSettings.useCustomApiKey
+                    )
+                }
+            }
             if (token != voiceSessionToken) return@launch
             _isSynthesizingSpeech.value = false
 
@@ -1252,6 +1322,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                             if (token == voiceSessionToken) {
                                 _voiceStatus.value = NuhVoiceStatus.PLAYING
                                 _isPlayingSpeech.value = true
+                                prefetchNextVoiceChunk(index, token)
                             }
                         },
                         onCompleted = {
@@ -1332,6 +1403,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         if (index !in queue.chunks.indices) return
         val token = ++voiceSessionToken
         activeSpeechJob?.cancel()
+        clearVoicePrefetchCache(exceptIndex = index)
         audioPlayback.stop()
         playVoiceChunkAt(index, token)
     }
@@ -1339,6 +1411,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     fun stopVoicePlayback() {
         voiceSessionToken++
         activeSpeechJob?.cancel()
+        clearVoicePrefetchCache()
         audioPlayback.stop()
         _isSynthesizingSpeech.value = false
         _isPlayingSpeech.value = false
@@ -2428,6 +2501,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         activeCompanionJob?.cancel()
         activeAudioJob?.cancel()
         activeSpeechJob?.cancel()
+        clearVoicePrefetchCache()
         recordingTimerJob?.cancel()
         persistWorkspaceJob?.cancel()
         liveController.releaseSynchronously()

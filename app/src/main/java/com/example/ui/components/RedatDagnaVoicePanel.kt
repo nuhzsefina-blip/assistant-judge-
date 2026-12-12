@@ -90,7 +90,7 @@ fun RedatDagnaVoicePanel(
     } else {
         0
     }
-    var showChunkList by remember { mutableStateOf(false) }
+    var showChunkList by remember { mutableStateOf(true) }
 
     val isLoading = effectiveStatus == NuhVoiceStatus.LOADING
     val isPlaying = effectiveStatus == NuhVoiceStatus.PLAYING
@@ -183,7 +183,7 @@ fun RedatDagnaVoicePanel(
             ) {
                 Button(
                     onClick = { onPlayFromChunk(0) },
-                    enabled = displayChunks.isNotEmpty() && !isLoading && !isPlaying,
+                    enabled = displayChunks.isNotEmpty() && !isLoading,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = EmeraldTeal,
                         contentColor = ChamberMidnight,
@@ -247,7 +247,7 @@ fun RedatDagnaVoicePanel(
 
                 OutlinedButton(
                     onClick = onPrevious,
-                    enabled = isBoundToSource && queueState.currentIndex > 0,
+                    enabled = isBoundToSource && queueState.currentIndex > 0 && !isLoading,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -264,7 +264,8 @@ fun RedatDagnaVoicePanel(
                     onClick = onNext,
                     enabled = isBoundToSource &&
                         queueState.currentIndex >= 0 &&
-                        queueState.currentIndex + 1 < queueState.totalChunks,
+                        queueState.currentIndex + 1 < queueState.totalChunks &&
+                        !isLoading,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
