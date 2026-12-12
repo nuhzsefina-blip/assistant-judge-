@@ -1259,39 +1259,168 @@ class JudicialAiEngine {
     }
 
     @OptIn(PublicPreviewAPI::class)
-    suspend fun synthesizeSpeechWav(textToSpeak: String): Result<ByteArray> = runCatching {
+    suspend fun synthesizeSpeechWav(
+        textToSpeak: String,
+        voiceName: String = "Charon",
+        customApiKey: String = "",
+        useCustomKey: Boolean = false
+    ): Result<ByteArray> {
         val cleanText = textToSpeak
-            .replace(Regex("""[*_`#>\-]+"""), " ")
+            .replace(Regex("""[*_`#>]+"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
             .take(2400)
-        require(cleanText.isNotBlank()) { "ለማንበብ ጽሁፍ የለም።" }
+        if (cleanText.isBlank()) {
+            return Result.failure(IllegalArgumentException("ለማንበብ ጽሁፍ የለም።"))
+        }
 
-        val ttsConfig = generationConfig {
-            responseModalities = listOf(ResponseModality.AUDIO)
-            speechConfig = SpeechConfig(voice = Voice("Kore"))
+        val ttsModels = listOf("gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview")
+
+        if (useCustomKey && customApiKey.isNotBlank()) {
+            try {
+                val wavBytes = callCustomRestTts(
+                    apiKey = customApiKey,
+                    textToSpeak = cleanText,
+                    voiceName = voiceName,
+                    modelIds = ttsModels
+                )
+                return Result.success(wavBytes)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e) || isInvalidApiKeyError(e.message.orEmpty())) {
+                    return Result.failure(e)
+                }
+                Log.w(TAG, "Custom REST TTS failed, falling back to Firebase AI Logic: ${e.message}")
+            }
         }
-        val ttsModel = Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash-tts",
-            generationConfig = ttsConfig
-        )
-        val prompt = content {
-            text(
-                text = cleanText,
-                speechMetadata = SpeechMetadata(style = "calm, respectful, clear judicial colleague")
-            )
+
+        var lastError: Throwable? = null
+        for (modelName in ttsModels) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val ttsConfig = generationConfig {
+                    responseModalities = listOf(ResponseModality.AUDIO)
+                    speechConfig = SpeechConfig(voice = Voice(voiceName))
+                }
+                val ttsModel = Firebase.ai.generativeModel(
+                    modelName = modelName,
+                    generationConfig = ttsConfig
+                )
+                val prompt = content {
+                    text(
+                        text = cleanText,
+                        speechMetadata = SpeechMetadata(style = "calm, respectful, clear Ethiopian judicial colleague")
+                    )
+                }
+                val response = withTimeout(45_000L) {
+                    ttsModel.generateContent(prompt)
+                }
+                val inlinePart = response.candidates.firstOrNull()
+                    ?.content
+                    ?.parts
+                    ?.filterIsInstance<InlineDataPart>()
+                    ?.firstOrNull()
+                    ?: error("የድምፅ ምላሽ አልተገኘም።")
+                val rawBytes = inlinePart.inlineData
+                return Result.success(ensurePlayableWavBytes(rawBytes, inlinePart.mimeType))
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                lastError = e
+            } catch (e: Exception) {
+                lastError = e
+                if (isNetworkOfflineError(e) || isAppCheckFailure(e)) {
+                    return Result.failure(e)
+                }
+                Log.w(TAG, "Firebase TTS model $modelName failed: ${e.message}")
+            }
         }
-        val response = withTimeout(45_000L) {
-            ttsModel.generateContent(prompt)
+        return Result.failure(lastError ?: IllegalStateException("የድምፅ ምላሽ ማዘጋጀት አልተቻለም።"))
+    }
+
+    private suspend fun callCustomRestTts(
+        apiKey: String,
+        textToSpeak: String,
+        voiceName: String,
+        modelIds: List<String>
+    ): ByteArray = withContext(Dispatchers.IO) {
+        var lastError: Exception? = null
+        for (modelId in modelIds) {
+            currentCoroutineContext().ensureActive()
+            val bodyJson = JSONObject().apply {
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", textToSpeak)))
+                    )
+                )
+                put(
+                    "generationConfig",
+                    JSONObject().apply {
+                        put("responseModalities", JSONArray().put("AUDIO"))
+                        put(
+                            "speechConfig",
+                            JSONObject().put(
+                                "voiceConfig",
+                                JSONObject().put(
+                                    "prebuiltVoiceConfig",
+                                    JSONObject().put("voiceName", voiceName)
+                                )
+                            )
+                        )
+                    }
+                )
+            }
+
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
+            val request = Request.Builder()
+                .url(url)
+                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            try {
+                okHttpClient.newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    if (response.isSuccessful) {
+                        val json = JSONObject(rawBody)
+                        val respParts = json.optJSONArray("candidates")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts")
+                        if (respParts != null) {
+                            for (i in 0 until respParts.length()) {
+                                val partObj = respParts.optJSONObject(i) ?: continue
+                                val inline = partObj.optJSONObject("inlineData")
+                                    ?: partObj.optJSONObject("inline_data")
+                                    ?: continue
+                                val b64 = inline.optString("data", "")
+                                if (b64.isNotBlank()) {
+                                    val mime = inline.optString("mimeType", "").ifBlank {
+                                        inline.optString("mime_type", "audio/wav")
+                                    }
+                                    val decoded = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                    return@withContext ensurePlayableWavBytes(decoded, mime)
+                                }
+                            }
+                        }
+                        throw IllegalStateException("ከGemini TTS ድምፅ አልተገኘም።")
+                    } else {
+                        val errMsg = extractRestErrorMessage(rawBody)
+                        val ex = IllegalStateException("የTTS API ስህተት (${response.code}): $errMsg")
+                        if (isInvalidApiKeyError(errMsg) || response.code == 401) throw ex
+                        lastError = ex
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e) || isInvalidApiKeyError(e.message.orEmpty())) throw e
+                lastError = e
+            }
         }
-        val inlinePart = response.candidates.firstOrNull()
-            ?.content
-            ?.parts
-            ?.filterIsInstance<InlineDataPart>()
-            ?.firstOrNull()
-            ?: error("የድምፅ ምላሽ አልተገኘም።")
-        val rawBytes = inlinePart.inlineData
-        ensurePlayableWavBytes(rawBytes, inlinePart.mimeType)
+        throw lastError ?: IllegalStateException("የTTS አገልግሎት ስህተት ተከስቷል።")
     }
 
     private fun ensurePlayableWavBytes(audioBytes: ByteArray, mimeType: String): ByteArray {

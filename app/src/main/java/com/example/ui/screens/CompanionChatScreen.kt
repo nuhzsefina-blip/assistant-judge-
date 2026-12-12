@@ -43,8 +43,12 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
@@ -78,6 +82,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.LiveSessionUiState
+import com.example.ai.NuhVoiceQueueState
+import com.example.ai.NuhVoiceStatus
 import com.example.data.AttachedDocumentFile
 import com.example.data.CourtLanguage
 import com.example.data.LiveSessionMode
@@ -123,6 +129,8 @@ fun CompanionChatScreen(
     isSynthesizingSpeech: Boolean,
     isPlayingSpeech: Boolean,
     speakingMsgTimestamp: Long?,
+    voiceStatus: NuhVoiceStatus = NuhVoiceStatus.IDLE,
+    voiceQueueState: NuhVoiceQueueState = NuhVoiceQueueState(),
     liveSessionState: LiveSessionUiState,
     liveInputTranscript: String,
     liveOutputTranscript: String,
@@ -143,6 +151,10 @@ fun CompanionChatScreen(
     onPickAudioFile: (Uri, VoiceRecordingTarget) -> Unit,
     onClearTranscriptPreview: () -> Unit,
     onSpeakMessage: (String, Long) -> Unit,
+    onPausePlayback: () -> Unit = {},
+    onResumePlayback: () -> Unit = {},
+    onPreviousVoiceChunk: () -> Unit = {},
+    onNextVoiceChunk: () -> Unit = {},
     onStopPlayback: () -> Unit,
     onStartLiveSession: (LiveSessionMode, CourtLanguage, CourtLanguage) -> Unit,
     onStopLiveSession: () -> Unit,
@@ -792,25 +804,36 @@ fun CompanionChatScreen(
             }
         }
 
-        // 2. Active Speech Playback Status Banner (if speaking aloud)
-        if (isSynthesizingSpeech || isPlayingSpeech) {
+        // 2. Active Speech Playback Status Banner (Charon Multi-Chunk Queue)
+        val showPlaybackBanner = isSynthesizingSpeech ||
+            isPlayingSpeech ||
+            voiceStatus == NuhVoiceStatus.LOADING ||
+            voiceStatus == NuhVoiceStatus.PLAYING ||
+            voiceStatus == NuhVoiceStatus.PAUSED
+        if (showPlaybackBanner) {
+            val isLoadingVoice = isSynthesizingSpeech || voiceStatus == NuhVoiceStatus.LOADING
+            val isPausedVoice = voiceStatus == NuhVoiceStatus.PAUSED
+            val chunkLabel = if (voiceQueueState.totalChunks > 1 && voiceQueueState.currentIndex >= 0) {
+                " • ክፍል ${voiceQueueState.currentIndex + 1}/${voiceQueueState.totalChunks}"
+            } else {
+                ""
+            }
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = DefendantBlueTint,
-                border = BorderStroke(1.dp, DefendantBlue),
+                border = BorderStroke(1.dp, if (isPausedVoice) JudicialGold else DefendantBlue),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isSynthesizingSpeech) {
+                        if (isLoadingVoice) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
@@ -820,28 +843,80 @@ fun CompanionChatScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = null,
-                                tint = DefendantBlue,
+                                tint = if (isPausedVoice) JudicialGold else DefendantBlue,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         Text(
-                            text = if (isSynthesizingSpeech) {
-                                "ወዳጅዎ Gemini የድምፅ መልስ እያዘጋጀ ነው..."
-                            } else {
-                                "ወዳጅዎ Gemini እየተናገረ ነው..."
+                            text = when {
+                                isLoadingVoice -> "ረዳት ዳኛ (Charon) ድምፅ እያዘጋጀ ነው$chunkLabel..."
+                                isPausedVoice -> "የድምፅ ንባብ ቆሟል (Charon)$chunkLabel"
+                                else -> "ረዳት ዳኛ (Charon) እያነበበ ነው$chunkLabel"
                             },
                             style = MaterialTheme.typography.labelLarge,
-                            color = DefendantBlue
+                            color = if (isPausedVoice) JudicialGold else DefendantBlue,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    OutlinedButton(
-                        onClick = onStopPlayback,
-                        border = BorderStroke(1.dp, CoralDanger),
-                        shape = RoundedCornerShape(10.dp)
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.Stop, contentDescription = null, tint = CoralDanger, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("አቁም", color = CoralDanger, style = MaterialTheme.typography.labelSmall)
+                        if (voiceStatus == NuhVoiceStatus.PLAYING) {
+                            OutlinedButton(
+                                onClick = onPausePlayback,
+                                border = BorderStroke(1.dp, JudicialGold),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Default.Pause, contentDescription = null, tint = JudicialGold, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("አቁም", color = JudicialGold, style = MaterialTheme.typography.labelSmall)
+                            }
+                        } else if (isPausedVoice) {
+                            OutlinedButton(
+                                onClick = onResumePlayback,
+                                border = BorderStroke(1.dp, EmeraldTeal),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = EmeraldTeal, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("ቀጥል", color = EmeraldTeal, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+
+                        if (voiceQueueState.totalChunks > 1) {
+                            OutlinedButton(
+                                onClick = onPreviousVoiceChunk,
+                                enabled = voiceQueueState.currentIndex > 0,
+                                border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Default.SkipPrevious, contentDescription = "ቀዳሚ", tint = DefendantBlue, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("ቀዳሚ", color = DefendantBlue, style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = onNextVoiceChunk,
+                                enabled = voiceQueueState.currentIndex >= 0 && voiceQueueState.currentIndex + 1 < voiceQueueState.totalChunks,
+                                border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("ቀጣይ", color = DefendantBlue, style = MaterialTheme.typography.labelSmall)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Icon(Icons.Default.SkipNext, contentDescription = "ቀጣይ", tint = DefendantBlue, modifier = Modifier.size(15.dp))
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onStopPlayback,
+                            border = BorderStroke(1.dp, CoralDanger),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, tint = CoralDanger, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("አቋርጥ", color = CoralDanger, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
@@ -880,7 +955,7 @@ fun CompanionChatScreen(
                     messages.forEach { msg ->
                         val isUser = msg.role == "user"
                         val isThisMsgSpeaking = speakingMsgTimestamp == msg.timestamp &&
-                            (isSynthesizingSpeech || isPlayingSpeech)
+                            (isSynthesizingSpeech || isPlayingSpeech || voiceStatus == NuhVoiceStatus.PAUSED)
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),

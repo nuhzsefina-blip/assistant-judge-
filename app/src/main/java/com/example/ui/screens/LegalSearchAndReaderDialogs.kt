@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
@@ -70,8 +71,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
+import com.example.ai.NuhVoiceQueueState
+import com.example.ai.NuhVoiceStatus
 import com.example.data.CaseEntity
 import com.example.data.CaseType
+import com.example.ui.components.RedatDagnaVoicePanel
 import com.example.ui.theme.ChamberInputBg
 import com.example.ui.theme.ChamberMidnight
 import com.example.ui.theme.CoralDanger
@@ -245,9 +249,24 @@ fun DocumentReaderModal(
     onCopyText: (String) -> Unit,
     onSendToCompanion: (DocViewerPayload) -> Unit,
     onExportPdf: ((CaseEntity) -> Unit)?,
+    voiceStatus: NuhVoiceStatus = NuhVoiceStatus.IDLE,
+    voiceQueueState: NuhVoiceQueueState = NuhVoiceQueueState(),
+    voiceEngineError: String? = null,
+    onStartVoiceReader: ((text: String, sourceId: String, sourceTitle: String, startIndex: Int) -> Unit)? = null,
+    onPauseVoiceReader: () -> Unit = {},
+    onResumeVoiceReader: () -> Unit = {},
+    onPreviousVoiceChunk: () -> Unit = {},
+    onNextVoiceChunk: () -> Unit = {},
+    onStopVoiceReader: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     BackHandler { onDismiss() }
+
+    val docSourceId = remember(payload.title, payload.bodyText) {
+        "doc_viewer_${payload.title.hashCode()}_${payload.bodyText.length}"
+    }
+    var showVoiceReader by remember { mutableStateOf(false) }
+    val isVoiceBound = voiceQueueState.sourceId == docSourceId && voiceQueueState.totalChunks > 0
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -313,7 +332,7 @@ fun DocumentReaderModal(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 470.dp)
+                        .heightIn(min = 140.dp, max = if (showVoiceReader || isVoiceBound) 310.dp else 450.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp)
                 ) {
@@ -346,6 +365,33 @@ fun DocumentReaderModal(
                     }
                 }
 
+                AnimatedVisibility(visible = (showVoiceReader || isVoiceBound) && payload.bodyText.isNotBlank() && onStartVoiceReader != null) {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                        RedatDagnaVoicePanel(
+                            sourceId = docSourceId,
+                            text = payload.bodyText,
+                            voiceStatus = voiceStatus,
+                            queueState = voiceQueueState,
+                            errorMessage = voiceEngineError,
+                            onPlayFromChunk = { chunkIdx ->
+                                onStartVoiceReader?.invoke(
+                                    payload.bodyText,
+                                    docSourceId,
+                                    payload.title.ifBlank { "የመዝገብ ማንበቢያ (Charon)" },
+                                    chunkIdx
+                                )
+                            },
+                            onPause = onPauseVoiceReader,
+                            onResume = onResumeVoiceReader,
+                            onPrevious = onPreviousVoiceChunk,
+                            onNext = onNextVoiceChunk,
+                            onStop = onStopVoiceReader,
+                            title = "የሰነድ ድምፅ አንባቢ (Charon)",
+                            testTagPrefix = "doc_viewer_voice_panel"
+                        )
+                    }
+                }
+
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
                 // 3. Reader Actions Footer
@@ -357,6 +403,31 @@ fun DocumentReaderModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (payload.bodyText.isNotBlank()) {
+                        if (onStartVoiceReader != null) {
+                            OutlinedButton(
+                                onClick = { showVoiceReader = !showVoiceReader },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (showVoiceReader || isVoiceBound) EmeraldTeal else DefendantBlue.copy(alpha = 0.65f)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("doc_viewer_voice_toggle_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.RecordVoiceOver,
+                                    contentDescription = "በድምፅ አንብብ",
+                                    tint = if (showVoiceReader || isVoiceBound) EmeraldTeal else DefendantBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (showVoiceReader || isVoiceBound) "አንባቢ ክፍት ነው" else "በድምፅ አንብብ",
+                                    color = if (showVoiceReader || isVoiceBound) EmeraldTeal else DefendantBlue,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = { onCopyText(payload.bodyText) },
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),

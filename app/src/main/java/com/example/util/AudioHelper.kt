@@ -109,6 +109,8 @@ class VoiceRecorderController {
 class AudioPlaybackController {
     private var mediaPlayer: MediaPlayer? = null
     private var tempPlaybackFile: File? = null
+    private var isPrepared: Boolean = false
+    private var isPaused: Boolean = false
 
     fun playWavBytes(
         context: Context,
@@ -128,6 +130,8 @@ class AudioPlaybackController {
             val player = MediaPlayer().apply {
                 setDataSource(wavFile.absolutePath)
                 setOnPreparedListener { mp ->
+                    isPrepared = true
+                    isPaused = false
                     onStarted()
                     mp.start()
                 }
@@ -151,7 +155,33 @@ class AudioPlaybackController {
         }
     }
 
+    fun pause(): Boolean {
+        val mp = mediaPlayer ?: return false
+        if (!isPrepared || isPaused) return false
+        return runCatching {
+            if (mp.isPlaying) {
+                mp.pause()
+                isPaused = true
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    fun resume(): Boolean {
+        val mp = mediaPlayer ?: return false
+        if (!isPrepared || !isPaused) return false
+        return runCatching {
+            mp.start()
+            isPaused = false
+            true
+        }.getOrDefault(false)
+    }
+
     fun stop() {
+        isPrepared = false
+        isPaused = false
         mediaPlayer?.let { mp ->
             runCatching {
                 if (mp.isPlaying) mp.stop()

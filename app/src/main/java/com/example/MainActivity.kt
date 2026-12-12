@@ -253,6 +253,9 @@ fun JudicialAssistantApp(
     val isSynthesizingSpeech by viewModel.isSynthesizingSpeech.collectAsStateWithLifecycle()
     val isPlayingSpeech by viewModel.isPlayingSpeech.collectAsStateWithLifecycle()
     val speakingMsgTimestamp by viewModel.speakingMsgTimestamp.collectAsStateWithLifecycle()
+    val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
+    val voiceQueueState by viewModel.voiceQueueState.collectAsStateWithLifecycle()
+    val voiceEngineError by viewModel.voiceEngineError.collectAsStateWithLifecycle()
 
     val isTriagingCase by viewModel.isTriagingCase.collectAsStateWithLifecycle()
     val companionAttachedDocs by viewModel.companionAttachedDocs.collectAsStateWithLifecycle()
@@ -537,6 +540,17 @@ fun JudicialAssistantApp(
                                 },
                                 onSendRefinement = viewModel::sendRefinementMessage,
                                 onOpenDocViewer = { payload -> activeDocViewerPayload = payload },
+                                voiceStatus = voiceStatus,
+                                voiceQueueState = voiceQueueState,
+                                voiceEngineError = voiceEngineError,
+                                onStartVoiceReader = { text, sourceId, title, startIdx ->
+                                    viewModel.startVoiceReader(text, sourceId, title, startIdx)
+                                },
+                                onPauseVoiceReader = viewModel::pauseVoiceReader,
+                                onResumeVoiceReader = viewModel::resumeVoiceReader,
+                                onPreviousVoiceChunk = viewModel::previousVoiceChunk,
+                                onNextVoiceChunk = viewModel::nextVoiceChunk,
+                                onStopVoiceReader = viewModel::stopVoicePlayback,
                                 onNotify = viewModel::showToast
                             )
                         }
@@ -559,6 +573,8 @@ fun JudicialAssistantApp(
                                 isSynthesizingSpeech = isSynthesizingSpeech,
                                 isPlayingSpeech = isPlayingSpeech,
                                 speakingMsgTimestamp = speakingMsgTimestamp,
+                                voiceStatus = voiceStatus,
+                                voiceQueueState = voiceQueueState,
                                 liveSessionState = liveSessionState,
                                 liveInputTranscript = liveInputTranscript,
                                 liveOutputTranscript = liveOutputTranscript,
@@ -579,6 +595,10 @@ fun JudicialAssistantApp(
                                 onPickAudioFile = viewModel::transcribeSelectedAudioUri,
                                 onClearTranscriptPreview = viewModel::clearTranscribedDraftPreview,
                                 onSpeakMessage = viewModel::speakCompanionText,
+                                onPausePlayback = viewModel::pauseVoiceReader,
+                                onResumePlayback = viewModel::resumeVoiceReader,
+                                onPreviousVoiceChunk = viewModel::previousVoiceChunk,
+                                onNextVoiceChunk = viewModel::nextVoiceChunk,
                                 onStopPlayback = viewModel::stopVoicePlayback,
                                 onStartLiveSession = viewModel::startLiveJudicialSession,
                                 onStopLiveSession = viewModel::stopLiveJudicialSession,
@@ -814,6 +834,17 @@ fun JudicialAssistantApp(
                     text = entity.draftText
                 )
             },
+            voiceStatus = voiceStatus,
+            voiceQueueState = voiceQueueState,
+            voiceEngineError = voiceEngineError,
+            onStartVoiceReader = { text, sourceId, title, startIdx ->
+                viewModel.startVoiceReader(text, sourceId, title, startIdx)
+            },
+            onPauseVoiceReader = viewModel::pauseVoiceReader,
+            onResumeVoiceReader = viewModel::resumeVoiceReader,
+            onPreviousVoiceChunk = viewModel::previousVoiceChunk,
+            onNextVoiceChunk = viewModel::nextVoiceChunk,
+            onStopVoiceReader = viewModel::stopVoicePlayback,
             onDismiss = { activeDocViewerPayload = null }
         )
     }

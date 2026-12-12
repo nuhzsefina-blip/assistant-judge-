@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
@@ -89,10 +90,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.ai.NuhVoiceQueueState
+import com.example.ai.NuhVoiceStatus
 import com.example.data.AttachedDocumentFile
 import com.example.data.CaseTriageResult
 import com.example.data.CaseType
 import com.example.data.DraftGrade
+import com.example.ui.components.RedatDagnaVoicePanel
 import com.example.ui.theme.ChamberInputBg
 import com.example.ui.theme.ChamberMidnight
 import com.example.ui.theme.CoralDanger
@@ -156,6 +160,15 @@ fun WorkspaceScreen(
     onExportPdf: () -> Unit,
     onSendRefinement: (String) -> Unit,
     onOpenDocViewer: (DocViewerPayload) -> Unit,
+    voiceStatus: NuhVoiceStatus = NuhVoiceStatus.IDLE,
+    voiceQueueState: NuhVoiceQueueState = NuhVoiceQueueState(),
+    voiceEngineError: String? = null,
+    onStartVoiceReader: (text: String, sourceId: String, sourceTitle: String, startIndex: Int) -> Unit = { _, _, _, _ -> },
+    onPauseVoiceReader: () -> Unit = {},
+    onResumeVoiceReader: () -> Unit = {},
+    onPreviousVoiceChunk: () -> Unit = {},
+    onNextVoiceChunk: () -> Unit = {},
+    onStopVoiceReader: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -312,6 +325,15 @@ fun WorkspaceScreen(
                         onSaveToArchive = onSaveToArchive,
                         onExportPdf = onExportPdf,
                         onSendRefinement = onSendRefinement,
+                        voiceStatus = voiceStatus,
+                        voiceQueueState = voiceQueueState,
+                        voiceEngineError = voiceEngineError,
+                        onStartVoiceReader = onStartVoiceReader,
+                        onPauseVoiceReader = onPauseVoiceReader,
+                        onResumeVoiceReader = onResumeVoiceReader,
+                        onPreviousVoiceChunk = onPreviousVoiceChunk,
+                        onNextVoiceChunk = onNextVoiceChunk,
+                        onStopVoiceReader = onStopVoiceReader,
                         onNotify = onNotify
                     )
                 }
@@ -399,6 +421,15 @@ fun WorkspaceScreen(
                     onSaveToArchive = onSaveToArchive,
                     onExportPdf = onExportPdf,
                     onSendRefinement = onSendRefinement,
+                    voiceStatus = voiceStatus,
+                    voiceQueueState = voiceQueueState,
+                    voiceEngineError = voiceEngineError,
+                    onStartVoiceReader = onStartVoiceReader,
+                    onPauseVoiceReader = onPauseVoiceReader,
+                    onResumeVoiceReader = onResumeVoiceReader,
+                    onPreviousVoiceChunk = onPreviousVoiceChunk,
+                    onNextVoiceChunk = onNextVoiceChunk,
+                    onStopVoiceReader = onStopVoiceReader,
                     onNotify = onNotify
                 )
             }
@@ -1446,12 +1477,28 @@ private fun WorkspaceOutputColumn(
     onSaveToArchive: () -> Unit,
     onExportPdf: () -> Unit,
     onSendRefinement: (String) -> Unit,
+    voiceStatus: NuhVoiceStatus,
+    voiceQueueState: NuhVoiceQueueState,
+    voiceEngineError: String?,
+    onStartVoiceReader: (text: String, sourceId: String, sourceTitle: String, startIndex: Int) -> Unit,
+    onPauseVoiceReader: () -> Unit,
+    onResumeVoiceReader: () -> Unit,
+    onPreviousVoiceChunk: () -> Unit,
+    onNextVoiceChunk: () -> Unit,
+    onStopVoiceReader: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     var isEditingStep1 by remember { mutableStateOf(false) }
+    var showStep1VoiceReader by remember { mutableStateOf(false) }
+    var showDraftVoiceReader by remember { mutableStateOf(false) }
     var chatExpanded by remember { mutableStateOf(state.chatMessages.isNotEmpty()) }
     var chatInput by remember { mutableStateOf("") }
+
+    val step1VoiceSourceId = "workspace_step1_${state.caseId}"
+    val draftVoiceSourceId = "workspace_draft_${state.caseId}"
+    val isStep1VoiceActive = voiceQueueState.sourceId == step1VoiceSourceId && voiceQueueState.totalChunks > 0
+    val isDraftVoiceActive = voiceQueueState.sourceId == draftVoiceSourceId && voiceQueueState.totalChunks > 0
 
     val isBusy = generationStatus is GenerationStatus.RunningStep1 ||
         generationStatus is GenerationStatus.RunningStep2
@@ -1507,6 +1554,37 @@ private fun WorkspaceOutputColumn(
 
                     if (state.step1Extraction.isNotBlank() && generationStatus !is GenerationStatus.RunningStep1) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (showStep1VoiceReader || isStep1VoiceActive) DefendantBlueTint else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (showStep1VoiceReader || isStep1VoiceActive) DefendantBlue else MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showStep1VoiceReader = !showStep1VoiceReader }
+                                    .testTag("toggle_step1_voice_reader_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.RecordVoiceOver,
+                                        contentDescription = "በድምፅ አንብብ",
+                                        tint = if (showStep1VoiceReader || isStep1VoiceActive) DefendantBlue else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "አንብብ",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (showStep1VoiceReader || isStep1VoiceActive) DefendantBlue else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (isEditingStep1) JudicialGoldTint else MaterialTheme.colorScheme.surfaceVariant,
@@ -1659,6 +1737,31 @@ private fun WorkspaceOutputColumn(
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
+
+                    AnimatedVisibility(visible = showStep1VoiceReader || isStep1VoiceActive) {
+                        RedatDagnaVoicePanel(
+                            sourceId = step1VoiceSourceId,
+                            text = state.step1Extraction,
+                            voiceStatus = voiceStatus,
+                            queueState = voiceQueueState,
+                            errorMessage = voiceEngineError,
+                            onPlayFromChunk = { chunkIdx ->
+                                onStartVoiceReader(
+                                    state.step1Extraction,
+                                    step1VoiceSourceId,
+                                    "1. የክርክሩ ጭብጥና ማጠቃለያ (Charon)",
+                                    chunkIdx
+                                )
+                            },
+                            onPause = onPauseVoiceReader,
+                            onResume = onResumeVoiceReader,
+                            onPrevious = onPreviousVoiceChunk,
+                            onNext = onNextVoiceChunk,
+                            onStop = onStopVoiceReader,
+                            title = "የክርክሩ ማጠቃለያ አንባቢ (Charon)",
+                            testTagPrefix = "step1_voice_panel"
+                        )
+                    }
                 }
             }
         }
@@ -1732,13 +1835,35 @@ private fun WorkspaceOutputColumn(
             }
 
             if (state.draftText.isNotBlank()) {
-                // Action Buttons Row: Copy, Save to Archive, Export PDF
+                // Action Buttons Row: Voice Reader, Copy, Save to Archive, Export PDF
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    OutlinedButton(
+                        onClick = { showDraftVoiceReader = !showDraftVoiceReader },
+                        border = BorderStroke(
+                            1.dp,
+                            if (showDraftVoiceReader || isDraftVoiceActive) DefendantBlue else DefendantBlue.copy(alpha = 0.55f)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("toggle_draft_voice_reader_button")
+                    ) {
+                        Icon(
+                            Icons.Default.RecordVoiceOver,
+                            contentDescription = "ረቂቁን በድምፅ አንብብ",
+                            tint = DefendantBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (showDraftVoiceReader || isDraftVoiceActive) "አንባቢ ክፍት ነው" else "በድምፅ አንብብ",
+                            color = DefendantBlue
+                        )
+                    }
+
                     OutlinedButton(
                         onClick = {
                             clipboard.setText(AnnotatedString(state.draftText))
@@ -1784,6 +1909,31 @@ private fun WorkspaceOutputColumn(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("ወደ PDF ቀይር")
                     }
+                }
+
+                AnimatedVisibility(visible = showDraftVoiceReader || isDraftVoiceActive) {
+                    RedatDagnaVoicePanel(
+                        sourceId = draftVoiceSourceId,
+                        text = state.draftText,
+                        voiceStatus = voiceStatus,
+                        queueState = voiceQueueState,
+                        errorMessage = voiceEngineError,
+                        onPlayFromChunk = { chunkIdx ->
+                            onStartVoiceReader(
+                                state.draftText,
+                                draftVoiceSourceId,
+                                "ረዳት ዳኛ — የረቂቅ አንባቢ (Charon)",
+                                chunkIdx
+                            )
+                        },
+                        onPause = onPauseVoiceReader,
+                        onResume = onResumeVoiceReader,
+                        onPrevious = onPreviousVoiceChunk,
+                        onNext = onNextVoiceChunk,
+                        onStop = onStopVoiceReader,
+                        title = "ረዳት ዳኛ — የትንታኔና የረቂቅ አንባቢ (Charon)",
+                        testTagPrefix = "draft_voice_panel"
+                    )
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))

@@ -12,6 +12,9 @@ import com.example.ai.JudicialAiEngine
 import com.example.ai.JudicialPrompts
 import com.example.ai.LiveJudicialSessionController
 import com.example.ai.LiveSessionUiState
+import com.example.ai.NuhVoiceQueueState
+import com.example.ai.NuhVoiceStatus
+import com.example.ai.splitRedatDagnaChunks
 import com.example.data.AiModelOption
 import com.example.data.AttachedDocumentFile
 import com.example.data.CaseEntity
@@ -200,6 +203,17 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
     private val _speakingMsgTimestamp = MutableStateFlow<Long?>(null)
     val speakingMsgTimestamp: StateFlow<Long?> = _speakingMsgTimestamp.asStateFlow()
+
+    private val _voiceStatus = MutableStateFlow(NuhVoiceStatus.IDLE)
+    val voiceStatus: StateFlow<NuhVoiceStatus> = _voiceStatus.asStateFlow()
+
+    private val _voiceQueueState = MutableStateFlow(NuhVoiceQueueState())
+    val voiceQueueState: StateFlow<NuhVoiceQueueState> = _voiceQueueState.asStateFlow()
+
+    private val _voiceEngineError = MutableStateFlow<String?>(null)
+    val voiceEngineError: StateFlow<String?> = _voiceEngineError.asStateFlow()
+
+    private var voiceSessionToken: Long = 0L
 
     private val _isTriagingCase = MutableStateFlow(false)
     val isTriagingCase: StateFlow<Boolean> = _isTriagingCase.asStateFlow()
@@ -1140,56 +1154,202 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
     fun speakCompanionText(text: String, messageTimestamp: Long) {
         if (text.isBlank()) return
+        val companionSourceId = "companion_$messageTimestamp"
         if (_speakingMsgTimestamp.value == messageTimestamp &&
-            (_isPlayingSpeech.value || _isSynthesizingSpeech.value)
+            (_voiceStatus.value == NuhVoiceStatus.LOADING ||
+                _voiceStatus.value == NuhVoiceStatus.PLAYING ||
+                _voiceStatus.value == NuhVoiceStatus.PAUSED)
         ) {
             stopVoicePlayback()
             return
         }
+        startVoiceReader(
+            text = text,
+            sourceId = companionSourceId,
+            sourceTitle = "ወዳጅዎ Gemini (Charon)",
+            startIndex = 0
+        )
+        _speakingMsgTimestamp.value = messageTimestamp
+    }
 
-        stopVoicePlayback()
+    fun startVoiceReader(
+        text: String,
+        sourceId: String,
+        sourceTitle: String,
+        startIndex: Int = 0,
+        maxChunkLength: Int = 450
+    ) {
+        val chunks = splitRedatDagnaChunks(text, maxChunkLength)
+        if (chunks.isEmpty()) {
+            _voiceStatus.value = NuhVoiceStatus.ERROR
+            _voiceEngineError.value = "ለማንበብ የሚሆን ጽሁፍ የለም።"
+            _toastMessage.value = "ለማንበብ የሚሆን ጽሁፍ የለም።"
+            return
+        }
+
+        val token = ++voiceSessionToken
+        activeSpeechJob?.cancel()
+        audioPlayback.stop()
+        _speakingMsgTimestamp.value = sourceId.removePrefix("companion_").toLongOrNull()
+
+        val safeIndex = startIndex.coerceIn(0, chunks.lastIndex)
+        _voiceQueueState.value = NuhVoiceQueueState(
+            chunks = chunks,
+            currentIndex = safeIndex,
+            totalChunks = chunks.size,
+            currentChunkText = chunks[safeIndex],
+            sourceId = sourceId,
+            sourceTitle = sourceTitle
+        )
+        playVoiceChunkAt(safeIndex, token)
+    }
+
+    private fun playVoiceChunkAt(index: Int, token: Long) {
+        if (token != voiceSessionToken) return
+        val queue = _voiceQueueState.value
+        if (index !in queue.chunks.indices) {
+            _voiceStatus.value = NuhVoiceStatus.IDLE
+            _isSynthesizingSpeech.value = false
+            _isPlayingSpeech.value = false
+            _speakingMsgTimestamp.value = null
+            _voiceEngineError.value = null
+            _voiceQueueState.value = queue.copy(
+                currentIndex = -1,
+                currentChunkText = ""
+            )
+            return
+        }
+
+        val chunkText = queue.chunks[index]
+        _voiceQueueState.value = queue.copy(
+            currentIndex = index,
+            currentChunkText = chunkText
+        )
+        _voiceStatus.value = NuhVoiceStatus.LOADING
+        _voiceEngineError.value = null
+        _isSynthesizingSpeech.value = true
+        _isPlayingSpeech.value = false
+
+        activeSpeechJob?.cancel()
         activeSpeechJob = viewModelScope.launch {
-            _isSynthesizingSpeech.value = true
-            _speakingMsgTimestamp.value = messageTimestamp
-            val result = aiEngine.synthesizeSpeechWav(text)
+            val currentSettings = settings.value
+            val result = aiEngine.synthesizeSpeechWav(
+                textToSpeak = chunkText,
+                voiceName = "Charon",
+                customApiKey = currentSettings.customApiKey,
+                useCustomKey = currentSettings.useCustomApiKey
+            )
+            if (token != voiceSessionToken) return@launch
             _isSynthesizingSpeech.value = false
 
             result.fold(
                 onSuccess = { wavBytes ->
+                    if (token != voiceSessionToken) return@fold
                     audioPlayback.playWavBytes(
                         context = appContext,
                         wavBytes = wavBytes,
                         onStarted = {
-                            _isPlayingSpeech.value = true
+                            if (token == voiceSessionToken) {
+                                _voiceStatus.value = NuhVoiceStatus.PLAYING
+                                _isPlayingSpeech.value = true
+                            }
                         },
                         onCompleted = {
-                            _isPlayingSpeech.value = false
-                            _speakingMsgTimestamp.value = null
+                            if (token == voiceSessionToken) {
+                                _isPlayingSpeech.value = false
+                                playVoiceChunkAt(index + 1, token)
+                            }
                         },
                         onError = { errMsg ->
-                            _isPlayingSpeech.value = false
-                            _speakingMsgTimestamp.value = null
-                            _toastMessage.value = errMsg
+                            if (token == voiceSessionToken) {
+                                _voiceStatus.value = NuhVoiceStatus.ERROR
+                                _voiceEngineError.value = errMsg
+                                _isPlayingSpeech.value = false
+                                _speakingMsgTimestamp.value = null
+                                _toastMessage.value = errMsg
+                            }
                         }
                     )
                 },
                 onFailure = { err ->
                     if (err is CancellationException) throw err
-                    Log.w(TAG, "Gemini TTS synthesis failed", err)
+                    if (token != voiceSessionToken) return@fold
+                    Log.w(TAG, "Charon TTS synthesis failed on chunk ${index + 1}", err)
+                    val friendlyErr = aiEngine.toAmharicErrorMessage(err)
+                    _voiceStatus.value = NuhVoiceStatus.ERROR
+                    _voiceEngineError.value = friendlyErr
                     _isPlayingSpeech.value = false
                     _speakingMsgTimestamp.value = null
-                    _toastMessage.value = "የድምፅ መልስ ማዘጋጀት አልተቻለም፡ ${aiEngine.toAmharicErrorMessage(err)}"
+                    _toastMessage.value = friendlyErr
                 }
             )
         }
     }
 
+    fun pauseVoiceReader() {
+        if (audioPlayback.pause()) {
+            _voiceStatus.value = NuhVoiceStatus.PAUSED
+            _isPlayingSpeech.value = false
+        }
+    }
+
+    fun resumeVoiceReader() {
+        if (audioPlayback.resume()) {
+            _voiceStatus.value = NuhVoiceStatus.PLAYING
+            _isPlayingSpeech.value = true
+            return
+        }
+        val queue = _voiceQueueState.value
+        if (queue.totalChunks > 0 &&
+            (_voiceStatus.value == NuhVoiceStatus.PAUSED ||
+                _voiceStatus.value == NuhVoiceStatus.STOPPED ||
+                _voiceStatus.value == NuhVoiceStatus.ERROR)
+        ) {
+            val idx = queue.currentIndex.coerceIn(0, queue.chunks.lastIndex)
+            val token = ++voiceSessionToken
+            playVoiceChunkAt(idx, token)
+        }
+    }
+
+    fun nextVoiceChunk() {
+        val queue = _voiceQueueState.value
+        val nextIndex = queue.currentIndex + 1
+        if (nextIndex in queue.chunks.indices) {
+            jumpToVoiceChunk(nextIndex)
+        }
+    }
+
+    fun previousVoiceChunk() {
+        val queue = _voiceQueueState.value
+        val prevIndex = queue.currentIndex - 1
+        if (prevIndex in queue.chunks.indices) {
+            jumpToVoiceChunk(prevIndex)
+        }
+    }
+
+    fun jumpToVoiceChunk(index: Int) {
+        val queue = _voiceQueueState.value
+        if (index !in queue.chunks.indices) return
+        val token = ++voiceSessionToken
+        activeSpeechJob?.cancel()
+        audioPlayback.stop()
+        playVoiceChunkAt(index, token)
+    }
+
     fun stopVoicePlayback() {
+        voiceSessionToken++
         activeSpeechJob?.cancel()
         audioPlayback.stop()
         _isSynthesizingSpeech.value = false
         _isPlayingSpeech.value = false
         _speakingMsgTimestamp.value = null
+        _voiceEngineError.value = null
+        val queue = _voiceQueueState.value
+        _voiceStatus.value = if (queue.totalChunks > 0) NuhVoiceStatus.STOPPED else NuhVoiceStatus.IDLE
+        _voiceQueueState.value = queue.copy(
+            currentIndex = -1,
+            currentChunkText = ""
+        )
     }
 
     fun openLegalSearchModal(initialQuery: String? = null, initialScope: String? = null) {
@@ -2262,6 +2422,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
+        voiceSessionToken++
         activeLiveJob?.cancel()
         activeGenerationJob?.cancel()
         activeCompanionJob?.cancel()
