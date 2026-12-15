@@ -25,9 +25,10 @@ class JudicialRepository(private val caseDao: CaseDao) {
     }
 
     suspend fun getStyleReferencesFor(caseType: CaseType): List<CaseEntity> {
-        val primary = caseDao.getTopStyleReferences(caseType.name, limit = 3)
-        if (primary.isNotEmpty()) return primary
-        return caseDao.getFallbackArchiveReferences(caseType.name, limit = 2)
+        val primary = caseDao.getTopStyleReferences(caseType.name, limit = 5)
+        if (primary.size >= 5) return primary
+        val fallback = caseDao.getFallbackArchiveReferences(caseType.name, limit = 5)
+        return (primary + fallback).distinctBy { it.id }.take(5)
     }
 
     companion object {

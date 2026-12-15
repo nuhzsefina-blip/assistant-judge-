@@ -34,7 +34,7 @@ interface CaseDao {
         LIMIT :limit
         """
     )
-    suspend fun getTopStyleReferences(caseType: String, limit: Int = 3): List<CaseEntity>
+    suspend fun getTopStyleReferences(caseType: String, limit: Int = 5): List<CaseEntity>
 
     @Query(
         """
@@ -46,7 +46,7 @@ interface CaseDao {
         LIMIT :limit
         """
     )
-    suspend fun getFallbackArchiveReferences(caseType: String, limit: Int = 2): List<CaseEntity>
+    suspend fun getFallbackArchiveReferences(caseType: String, limit: Int = 5): List<CaseEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCase(entity: CaseEntity)

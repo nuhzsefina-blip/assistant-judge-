@@ -16,89 +16,70 @@ object JudicialPrompts {
         5. የቀረበውን የመዝገብ ዓይነት ቅርጽ (Template A/B/C) ቃል በቃል ታከብራለህ።
     """.trimIndent()
 
-    fun buildStep1ExtractionPrompt(
+    fun buildDirectJudgmentFromEvidencePrompt(
         caseType: CaseType,
         fileNumber: String,
         ethiopianDate: String,
         judgesText: String,
         plaintiffLabel: String,
         defendantLabel: String,
+        witnessLabel: String = "",
         judgeDirection: String,
         plaintiffCount: Int,
         defendantCount: Int,
+        witnessCount: Int = 0,
         plaintiffDocCount: Int = 0,
-        defendantDocCount: Int = 0
+        defendantDocCount: Int = 0,
+        witnessDocCount: Int = 0,
+        styleReferences: List<CaseEntity>
     ): String = buildString {
-        appendLine("ደረጃ 1፡ ጥልቅ የመዝገብ ንባብ፣ ፍሬ ነገር ማውጣት እና ጭብጥ መቅረጽ (STEP 1 - DEEP EXTRACTION & ISSUE FRAMING)")
+        appendLine("በቀጥታ ከፎቶዎችና ሰነዶች በመነሳት የከሳሽ ክስ፣ የተከሳሽ መከራከሪያ፣ የምስክሮች ቃልና የችሎት ሰነዶች ምዘና፣ ጭብጥ አያያዝ፣ የሕግ ትንታኔ እና ሙሉ የፍርድ / የብይን ረቂቅ ዝግጅት")
         appendLine("====================================================")
-        appendLine("የመዝገቡ መረጃዎች፡")
-        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "[ካልተገለጸ ከሰነዱ አውጣ]" }}")
+        appendLine("መሰረታዊ የመዝገብ መረጃዎች፡")
+        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "[ካልተገለጸ ከሰነዱ ፎቶ አውጣ]" }}")
         appendLine("- ቀን: $ethiopianDate")
         appendLine("- የመዝገቡ ዓይነት: ${caseType.amharicLabel}")
         appendLine("- ዳኛ / ዳኞች: $judgesText")
-        if (plaintiffLabel.isNotBlank()) appendLine("- ከሳሽ / ይግባኝ ባይ: $plaintiffLabel")
-        if (defendantLabel.isNotBlank()) appendLine("- ተከሳሽ / መልስ ሰጪ: $defendantLabel")
+        if (plaintiffLabel.isNotBlank()) appendLine("- የከሳሽ / ይግባኝ ባይ ማስታወሻ: $plaintiffLabel")
+        if (defendantLabel.isNotBlank()) appendLine("- የተከሳሽ / መልስ ሰጪ ማስታወሻ: $defendantLabel")
+        if (witnessLabel.isNotBlank()) appendLine("- የምስክሮች ቃል / ከችሎት የቀረበ ሰነድ ማስታወሻ: $witnessLabel")
         appendLine("- የቀረቡ የከሳሽ/ይግባኝ ባይ ገጽ ፎቶዎች: $plaintiffCount | ሰነዶች (PDF/DOCX): $plaintiffDocCount")
         appendLine("- የቀረቡ የተከሳሽ/መልስ ሰጪ ገጽ ፎቶዎች: $defendantCount | ሰነዶች (PDF/DOCX): $defendantDocCount")
+        appendLine("- የቀረቡ የምስክሮች ቃል / ከችሎት የቀረቡ ሰነዶች ፎቶዎች: $witnessCount | ሰነዶች (PDF/DOCX): $witnessDocCount")
         if (judgeDirection.isNotBlank()) {
             appendLine()
-            appendLine("የዳኛው ቅድመ አቅጣጫ / ማስታወሻ (Judge's Preliminary Direction):")
+            appendLine("የዳኛው የግል የዳኝነት አቋም / መመሪያ (ካለ አካትት):")
             appendLine(judgeDirection)
         }
         appendLine()
-        appendLine("ተልዕኮህ፡")
-        appendLine("ከላይ የተያያዙትን የፎቶ ገጾች እና የተጫኑ ሰነዶች (PDF/DOCX/TXT) በሙሉ በጥንቃቄ አንብብና የሚከተሉትን 5 ክፍሎች በዝርዝር በአማርኛ አውጣ (ምንም መረጃ ሳትዘል)፤ ዳኛው ውሳኔ/ብይን ከመጀመሩ በፊት ክርክሩን በግልጽ እንዲያይ፡")
-        appendLine("1. 【የክርክሩ ማጠቃለያ እና የከሳሽ/ይግባኝ ባይ ክስ (Summary & Plaintiff Claim)】፡ የክርክሩ ዋና ጭብጥ አጭር ማጠቃለያ፣ ሙሉ ስሞች፣ ቀናት፣ የሰነድ/ውል ቁጥሮች፣ የገንዘብ ወይም የንብረት ዝርዝር፣ የቀረቡ የሰነድና የሰው ማስረጃዎች፣ እና የተጠየቀው ዳኝነት (Relief Sought)።")
-        appendLine("2. 【የተከሳሽ / መልስ ሰጪ መልስ፣ መቃወሚያና ማስረጃዎች】፡ የመጀመሪያ ደረጃ መቃወሚያዎች (ካሉ)፣ የፍሬ ነገር ክህደት ወይም ማመን፣ የተከሳሽ የሰነድና የሰው ማስረጃዎች ዝርዝር፣ እና የተጠየቀው መልስ።")
-        appendLine("3. 【ሙሉ የክስተቶች የጊዜ ቅደም ተከተል (Chronology)】፡ ከመነሻው እስከ ክስ አቀራረብ ያሉ ሁሉንም ቀናትና ድርጊቶች በቅደም ተከተል።")
-        appendLine("4. 【የተቀረጹ የሕግና የፍሬ ነገር ጭብጦች (Framed Issues)】፡ ለውሳኔ/ብይን መሰረት የሚሆኑ ግልጽና የተሟሉ ጭብጦች (ጭብጥ 1፣ ጭብጥ 2...)።")
-        appendLine("5. 【አግባብነት ያላቸው የኢትዮጵያ ሕጎችና የሰበር አስገዳጅ ትርጉሞች】፡ ለዚህ መዝገብ አግባብነት ያላቸው የፍትሐ ብሔር ሕግ አንቀጾች፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ አንቀጾች፣ አዋጆች እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት መርሆዎች።")
-    }
-
-    fun buildStep2DraftingPrompt(
-        caseType: CaseType,
-        fileNumber: String,
-        ethiopianDate: String,
-        judgesText: String,
-        plaintiffLabel: String,
-        defendantLabel: String,
-        judgeDirection: String,
-        step1Extraction: String,
-        styleReferences: List<CaseEntity>
-    ): String = buildString {
-        appendLine("ደረጃ 2፡ ጥልቅ የሕግ ትንተና እና ሙሉ የፍርድ / የብይን ረቂቅ ዝግጅት (STEP 2 - DEEP LEGAL ANALYSIS & FULL JUDGMENT)")
-        appendLine("====================================================")
-        appendLine("መሰረታዊ የመዝገብ መረጃዎች፡")
-        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "[ከደረጃ 1 መረጃ ውሰድ]" }}")
-        appendLine("- ቀን: $ethiopianDate")
-        appendLine("- የመዝገቡ ዓይነት: ${caseType.amharicLabel}")
-        appendLine("- ዳኛ / ዳኞች: $judgesText")
-        if (plaintiffLabel.isNotBlank()) appendLine("- ከሳሽ / ይግባኝ ባይ: $plaintiffLabel")
-        if (defendantLabel.isNotBlank()) appendLine("- ተከሳሽ / መልስ ሰጪ: $defendantLabel")
-        if (judgeDirection.isNotBlank()) {
-            appendLine("- የዳኛው የግል የዳኝነት አቋም / መመሪያ: $judgeDirection")
-        }
-        appendLine()
-        appendLine("ከደረጃ 1 የተገኘው (እና በዳኛው የጸደቀው) የመዝገብ ትንተናና ጭብጦች፡")
-        appendLine(step1Extraction)
-        appendLine()
 
         if (styleReferences.isNotEmpty()) {
-            appendLine("ከማህደር የተወሰዱ የዳኛ ኑህ የአጻጻፍ ስልት ናሙናዎች (Style References) — የአጻጻፍ ቃናውን፣ መዋቅሩንና የሕግ አገላለጹን ተከተል፡")
+            appendLine("【ከመማሪያ መዝገቦች (Archive Style References) መማር — MANDATORY LEARNING】")
+            appendLine("ከዚህ በታች የቀረቡት ${styleReferences.size} የተዘጉ የመማሪያ መዝገቦች ናቸው። ከእነዚህ መማሪያ መዝገቦች፡")
+            appendLine("1) የፍርድ ቤቱን ትክክለኛ የአማርኛ የዳኝነት ቃና እና አገላለጽ፣")
+            appendLine("2) ክስንና መከራከሪያን በአጭሩ የማቅረብ ዘዴን፣")
+            appendLine("3) ጭብጥ አያያዝን፣ የማስረጃ (የሰው ምስክርና የሰነድ) ምዘናን እና የሕግ አንቀጾችን/ሰበር ውሳኔዎችን የመጥቀስ ስልትን፣")
+            appendLine("4) የውሳኔ/ትዕዛዝ አጻጻፍ መዋቅርን በጥልቀት ተምረህ ተግባራዊ አድርግ፡")
+            appendLine()
             styleReferences.forEachIndexed { idx, ref ->
-                val excerpt = ref.draftText.take(1800)
-                appendLine("--- ናሙና ${idx + 1} (${CaseType.fromName(ref.caseType).amharicLabel}, የመ/ቁ: ${ref.fileNumber}) ---")
+                val excerpt = ref.draftText.take(1500)
+                appendLine("--- የመማሪያ መዝገብ ${idx + 1} (${CaseType.fromName(ref.caseType).amharicLabel}, የመ/ቁ: ${ref.fileNumber}) ---")
                 appendLine(excerpt)
                 appendLine()
             }
         }
 
-        appendLine("【ጥብቅ የጥልቀት ሕግ (MANDATORY DEPTH RULE)】")
-        appendLine("በምርመራ / ፍርድ ክፍል ውስጥ አጭር ወይም ጠቅለል ያለ ማጠቃለያ በፍጹም አትጻፍ! ለእያንዳንዱ የተቀረጸ ጭብጥ (ጭብጥ 1፣ ጭብጥ 2...) ብዙ ጥልቅ አንቀጾችን በመጻፍ የሚከተሉትን 4 ነጥቦች በዝርዝር ተንትን፡")
-        appendLine("  (ሀ) የፍሬ ነገር ምዘናና የማስረጃ ሸክም (Factual evaluation & burden of proof — በሥነ ሥርዓት ሕግ እና በፍትሐ ብሔር ሕግ 2001 መሰረት ማን ምን ማስረዳት እንዳለበት)፤")
-        appendLine("  (ለ) በሁለቱም ወገኖች የቀረቡ የሰነድና የሰው ማስረጃዎችን በተናጠልና በጥልቀት መመዘን (ተዓማኒነት፣ ሕጋዊ ቅርጽ፣ ምዝገባና ማረጋገጫ)፤")
-        appendLine("  (ሐ) አግባብነት ያላቸው የኢትዮጵያ ሕጎች ትርጓሜና ተፈጻሚነት (የፍትሐ ብሔር ሕግ፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ፣ አግባብነት ያላቸው አዋጆች እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ ውሳኔዎች)፤")
-        appendLine("  (መ) እያንዳንዱ ክርክር ወይም መቃወሚያ ለምን እንደተቀበለ ወይም ውድቅ እንደተደረገ፣ እና የውል ሕጋዊነት/መፍረስ/ውድቅ መሆን፣ ምዝገባ፣ ምክንያታዊ ትስስር (Causation) እና የተከራካሪዎች ኃላፊነት ከፍሬ ነገሩ ጋር እንዴት እንደሚገናኝ ግልጽ ሕጋዊ ምክንያት (Legal Reasoning) ስጥ።")
+        appendLine("【የራስ-ሰር የዳኝነት ሂደት (AUTONOMOUS SINGLE-STEP WORKFLOW)】")
+        appendLine("ተጨማሪ የሰው ማረጋገጫ ሳትጠይቅ በቀጥታ ከተያያዙት የከሳሽ፣ የተከሳሽ እና የምስክሮች ቃል/ከችሎት የቀረቡ ሌሎች ሰነዶች ፎቶዎችና ፋይሎች በመነሳት እነዚህን 5 ደረጃዎች በአንድ የተሟላ ረቂቅ ውስጥ በራስህ ፈጽም፡")
+        appendLine("1. 【የከሳሽ / ይግባኝ ባይ ክስ በአጭሩ】፡ ከከሳሽ ፎቶዎችና ሰነዶች በመነሳት ዋናውን ክስ፣ የገንዘብ/ንብረት ዝርዝር፣ ቁልፍ ቀናትን፣ የቀረቡ ማስረጃዎችንና የተጠየቀውን ዳኝነት በአጭሩና ግልጽ በሆነ የፍርድ ቤት አማርኛ ጻፍ።")
+        appendLine("2. 【የተከሳሽ / መልስ ሰጪ መከራከሪያ በአጭሩ】፡ ከተከሳሽ ፎቶዎችና ሰነዶች በመነሳት የቀረበውን መልስ፣ የመጀመሪያ ደረጃ መቃወሚያ (ካለ)፣ የፍሬ ነገር ክህደት/ማመን እና የመከላከያ ማስረጃዎችን በአጭሩና በትክክል ጻፍ።")
+        appendLine("3. 【በራስ የሚያዙ ጭብጦች (Framed Issues)】፡ የሁለቱን ወገኖች ክስና መከራከሪያ እንዲሁም የምስክሮች ቃልና ከችሎት የቀረቡ ሰነዶችን (ካሉ) ካነጻጸርክ በኋላ ፍርድ ቤቱ መወሰን ያለበትን ትክክለኛ የፍሬ ነገርና የሕግ ጭብጥ(ጦች) በራስህ ይዘህ በግልጽ አስቀምጥ (ጭብጥ 1፣ ጭብጥ 2...)።")
+        appendLine("4. 【ጥልቅ የሕግና የማስረጃ ትንተና (MANDATORY DEPTH RULE)】፡ በምርመራ / ፍርድ ክፍል ውስጥ አጭር ማጠቃለያ ብቻ በፍጹም አትጻፍ! ለእያንዳንዱ በራስህ ለያዝከው ጭብጥ ብዙ ጥልቅ አንቀጾችን በመጻፍ የሚከተሉትን 4 ነጥቦች በዝርዝር ተንትን፡")
+        appendLine("   (ሀ) የፍሬ ነገር ምዘናና የማስረጃ ሸክም (Factual evaluation & burden of proof — በሥነ ሥርዓት ሕግ እና በፍትሐ ብሔር ሕግ አንቀጽ 2001 መሰረት ማን ምን ማስረዳት እንዳለበት)፤")
+        appendLine("   (ለ) በሁለቱም ወገኖች የቀረቡ የሰነድ ማስረጃዎችን፣ የምስክሮች ቃልን (የምስክሮች ስም፣ የተናገሩት ጭብጥ፣ መስቀለኛ ጥያቄና ተዓማኒነት) እንዲሁም ከችሎት የቀረቡ ሌሎች ሰነዶችን/ትዕዛዞችን (ካሉ) በተናጠልና በጥልቀት መመዘን፤")
+        appendLine("   (ሐ) አግባብነት ያላቸው የኢትዮጵያ ሕጎች ትርጓሜና ተፈጻሚነት (የፍትሐ ብሔር ሕግ፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ፣ አዋጆች እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ ውሳኔዎች)፤")
+        appendLine("   (መ) እያንዳንዱ ክርክር፣ የምስክር ቃል ወይም መቃወሚያ ለምን እንደተቀበለ ወይም ውድቅ እንደተደረገ፣ የውል ሕጋዊነት/መፍረስ/ውድቅ መሆን፣ ምዝገባ፣ ምክንያታዊ ትስስር (Causation) እና የተከራካሪዎች ኃላፊነት ከፍሬ ነገሩ ጋር እንዴት እንደሚገናኝ ግልጽ ሕጋዊ ምክንያት (Legal Reasoning) ስጥ።")
+        appendLine("5. 【ው ሳ ኔ / ብ ይ ን እና መዝጊያ】፡ ከትንታኔው የሚመነጭ ግልጽ፣ ቁጥር የተሰጠው ትዕዛዝ/ውሳኔ (ወጪና ኪሳራ እና የይግባኝ መብትን ጨምሮ) አቅርብ።")
         appendLine()
         appendLine("【የሚከተለውን ቅርጽ (TEMPLATE) ቃል በቃል አክብር】")
         appendLine(templateSpecification(caseType, judgesText))
@@ -190,12 +171,15 @@ object JudicialPrompts {
         fileNumber: String,
         plaintiffNotes: String,
         defendantNotes: String,
+        witnessNotes: String = "",
         judgeDirection: String,
         step1Extraction: String,
         plaintiffPhotoCount: Int,
         defendantPhotoCount: Int,
+        witnessPhotoCount: Int = 0,
         plaintiffDocCount: Int,
-        defendantDocCount: Int
+        defendantDocCount: Int,
+        witnessDocCount: Int = 0
     ): String = buildString {
         appendLine("አንተ የኢትዮጵያ ፍርድ ቤት መዝገብ መርማሪና አደራጅ (Ethiopian Judicial Triage & Readiness Classifier) ነህ።")
         appendLine("የቀረቡትን ሰነዶች፣ ፎቶዎችና ማስታወሻዎች መርምረህ በተሰጠው JSON Schema መሰረት ትክክለኛ የመዝገብ ምደባ፣ የዝግጁነት ነጥብ (0-100) እና የፍተሻ ዝርዝር (Checklist) አዘጋጅ።")
@@ -203,10 +187,12 @@ object JudicialPrompts {
         appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "ያልተገለጸ" }}")
         appendLine("- የከሳሽ ፎቶዎች: $plaintiffPhotoCount | ሰነዶች: $plaintiffDocCount")
         appendLine("- የተከሳሽ ፎቶዎች: $defendantPhotoCount | ሰነዶች: $defendantDocCount")
+        appendLine("- የምስክሮች ቃል / የችሎት ሰነድ ፎቶዎች: $witnessPhotoCount | ሰነዶች: $witnessDocCount")
         if (plaintiffNotes.isNotBlank()) appendLine("- የከሳሽ ማስታወሻ: ${plaintiffNotes.take(2000)}")
         if (defendantNotes.isNotBlank()) appendLine("- የተከሳሽ ማስታወሻ: ${defendantNotes.take(2000)}")
+        if (witnessNotes.isNotBlank()) appendLine("- የምስክሮች ቃል / የችሎት ሰነድ ማስታወሻ: ${witnessNotes.take(2000)}")
         if (judgeDirection.isNotBlank()) appendLine("- የዳኛው መመሪያ: ${judgeDirection.take(1000)}")
-        if (step1Extraction.isNotBlank()) appendLine("- የደረጃ 1 ማጠቃለያ:\n${step1Extraction.take(3000)}")
+        if (step1Extraction.isNotBlank()) appendLine("- ተጨማሪ የመዝገብ ማጠቃለያ:\n${step1Extraction.take(3000)}")
         appendLine("ለ recommendedCaseType ከ 'APPEAL'፣ 'DIRECT' ወይም 'DECREE' አንዱን ብቻ ምረጥ። ሁሉንም ገላጭ ጽሁፎች በንጹህ አማርኛ አቅርብ።")
     }
 
@@ -243,6 +229,7 @@ object JudicialPrompts {
         ethiopianDate: String,
         plaintiffNotes: String,
         defendantNotes: String,
+        witnessNotes: String = "",
         judgeDirection: String,
         step1Extraction: String,
         draftExcerpt: String,
@@ -261,8 +248,11 @@ object JudicialPrompts {
         if (defendantNotes.isNotBlank()) {
             appendLine("- የተከሳሽ ማስታወሻ: ${defendantNotes.take(1000)}")
         }
+        if (witnessNotes.isNotBlank()) {
+            appendLine("- የምስክሮች ቃል / የችሎት ሰነድ ማስታወሻ: ${witnessNotes.take(1000)}")
+        }
         if (step1Extraction.isNotBlank()) {
-            appendLine("- ከደረጃ 1 የወጣ የክርክር ማጠቃለያና ጭብጦች:")
+            appendLine("- የክርክር ማጠቃለያና ጭብጦች:")
             appendLine(step1Extraction.take(3500))
         }
         if (draftExcerpt.isNotBlank()) {
@@ -315,8 +305,8 @@ object JudicialPrompts {
         - OPEN_TAB_COMPANION: Opening Companion Chat ("ወደ ወዳጄ ግባ", "ውይይት ክፈት", "Gemini ክፈት").
         - OPEN_TAB_ARCHIVES: Going to Archives tab ("ወደ ማህደር ግባ", "ማህደር ክፈት").
         - RUN_TRIAGE: Running AI case readiness triage ("መዝገብ ፍተሻ", "ዝግጁነት ፈትሽ").
-        - RUN_STEP1_SUMMARY: Extracting issues & summary ("ጭብጡን አውጣ", "ማጠቃለያ ስራ").
-        - RUN_STEP2_DRAFT: Starting full draft ("ውሳኔውን ጀምር", "ብይኑን ጀምር", "ረቂቅ ስራ").
+        - RUN_STEP1_SUMMARY: Same as RUN_STEP2_DRAFT — generating judgment/decree directly from photos/documents ("ጭብጡን ይዘህ ውሳኔ ስራ", "ጭብጥና ውሳኔ አዘጋጅ").
+        - RUN_STEP2_DRAFT: Generating full draft judgment or decree directly from photos and learning archives ("ውሳኔውን ጀምር", "ውሳኔውን አዘጋጅ", "ብይኑን ጀምር", "ረቂቅ ስራ").
         - SAVE_TO_ARCHIVE: Saving current case to archive ("መዝገቡን አስቀምጥ", "ወደ ማህደር አስቀምጥ").
         - EXPORT_PDF: Exporting PDF ("በPDF አውጣ", "ፒዲኤፍ አዘጋጅ").
         - OPEN_DOC_READER: Opening document/draft in reader modal ("በማንበቢያ ክፈት", "መዝገቡን አንብብ").

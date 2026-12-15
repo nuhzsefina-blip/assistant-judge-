@@ -421,6 +421,7 @@ class GoogleDriveSyncService(private val context: Context) {
                     put("judgesText", c.judgesText)
                     put("plaintiffLabel", c.plaintiffLabel)
                     put("defendantLabel", c.defendantLabel)
+                    put("witnessNotes", c.witnessNotes)
                     put("judgeDirection", c.judgeDirection)
                     put("step1ExtractionText", c.step1ExtractionText)
                     put("draftText", c.draftText)
@@ -457,8 +458,10 @@ class GoogleDriveSyncService(private val context: Context) {
                     judgesText = o.optString("judgesText", "ኑህ መሀመድ"),
                     plaintiffLabel = o.optString("plaintiffLabel"),
                     defendantLabel = o.optString("defendantLabel"),
+                    witnessNotes = o.optString("witnessNotes"),
                     plaintiffImagePathsJson = "[]",
                     defendantImagePathsJson = "[]",
+                    witnessImagePathsJson = "[]",
                     judgeDirection = o.optString("judgeDirection"),
                     step1ExtractionText = o.optString("step1ExtractionText"),
                     draftText = o.optString("draftText"),

@@ -272,40 +272,48 @@ class JudicialAiEngine {
         }
     }
 
-    suspend fun runStep1Extraction(
+    suspend fun runDirectJudgmentFromEvidence(
         caseType: CaseType,
         fileNumber: String,
         ethiopianDate: String,
         judgesText: String,
         plaintiffLabel: String,
         defendantLabel: String,
+        witnessLabel: String = "",
         judgeDirection: String,
         plaintiffBitmaps: List<Bitmap>,
         defendantBitmaps: List<Bitmap>,
+        witnessBitmaps: List<Bitmap> = emptyList(),
         plaintiffDocs: List<AttachedDocumentFile> = emptyList(),
         defendantDocs: List<AttachedDocumentFile> = emptyList(),
+        witnessDocs: List<AttachedDocumentFile> = emptyList(),
+        styleReferences: List<CaseEntity> = emptyList(),
         customApiKey: String,
         useCustomKey: Boolean,
         modelOption: AiModelOption,
         onStreamProgress: (String) -> Unit
     ): String {
-        val promptText = JudicialPrompts.buildStep1ExtractionPrompt(
+        val promptText = JudicialPrompts.buildDirectJudgmentFromEvidencePrompt(
             caseType = caseType,
             fileNumber = fileNumber,
             ethiopianDate = ethiopianDate,
             judgesText = judgesText,
             plaintiffLabel = plaintiffLabel,
             defendantLabel = defendantLabel,
+            witnessLabel = witnessLabel,
             judgeDirection = judgeDirection,
             plaintiffCount = plaintiffBitmaps.size,
             defendantCount = defendantBitmaps.size,
+            witnessCount = witnessBitmaps.size,
             plaintiffDocCount = plaintiffDocs.size,
-            defendantDocCount = defendantDocs.size
+            defendantDocCount = defendantDocs.size,
+            witnessDocCount = witnessDocs.size,
+            styleReferences = styleReferences
         )
 
         val inlinePdfs = withContext(Dispatchers.IO) {
             buildList {
-                (plaintiffDocs + defendantDocs).filter { it.isPdf }.forEach { doc ->
+                (plaintiffDocs + defendantDocs + witnessDocs).filter { it.isPdf }.forEach { doc ->
                     val f = File(doc.localCachePath)
                     if (f.exists()) {
                         add(doc to f.readBytes())
@@ -316,6 +324,7 @@ class JudicialAiEngine {
         val textDocBundle = buildString {
             val pTextDocs = plaintiffDocs.filter { !it.isPdf && it.extractedText.isNotBlank() }
             val dTextDocs = defendantDocs.filter { !it.isPdf && it.extractedText.isNotBlank() }
+            val wTextDocs = witnessDocs.filter { !it.isPdf && it.extractedText.isNotBlank() }
             if (pTextDocs.isNotEmpty()) {
                 appendLine("\n--- የከሳሽ / ይግባኝ ባይ የተጫኑ ሰነዶች (DOCX/TXT) ---")
                 pTextDocs.forEach { d ->
@@ -330,12 +339,20 @@ class JudicialAiEngine {
                     appendLine(d.extractedText.take(12_000))
                 }
             }
+            if (wTextDocs.isNotEmpty()) {
+                appendLine("\n--- የምስክሮች ቃል እና ከችሎት የቀረቡ ሌሎች ሰነዶች (DOCX/TXT) ---")
+                wTextDocs.forEach { d ->
+                    appendLine("[ሰነድ: ${d.fileName}]")
+                    appendLine(d.extractedText.take(12_000))
+                }
+            }
         }
 
         if (useCustomKey && customApiKey.isNotBlank()) {
             val combinedImages = buildList {
                 addAll(plaintiffBitmaps)
                 addAll(defendantBitmaps)
+                addAll(witnessBitmaps)
             }
             try {
                 val result = callCustomRestGenerate(
@@ -345,7 +362,7 @@ class JudicialAiEngine {
                         appendLine(promptText)
                         if (textDocBundle.isNotBlank()) appendLine(textDocBundle)
                         appendLine()
-                        appendLine("ማሳሰቢያ፡ የመጀመሪያዎቹ ${plaintiffBitmaps.size} ፎቶዎች የከሳሽ/ይግባኝ ባይ ክስ፣ ቀጣዮቹ ${defendantBitmaps.size} ፎቶዎች የተከሳሽ/መልስ ሰጪ መልስ ናቸው።")
+                        appendLine("ማሳሰቢያ፡ የመጀመሪያዎቹ ${plaintiffBitmaps.size} ፎቶዎች የከሳሽ/ይግባኝ ባይ ክስ፣ ቀጣዮቹ ${defendantBitmaps.size} ፎቶዎች የተከሳሽ/መልስ ሰጪ መልስ፣ የመጨረሻዎቹ ${witnessBitmaps.size} ፎቶዎች ደግሞ የምስክሮች ቃል እና ከችሎት የቀረቡ ሌሎች ሰነዶች ናቸው።")
                     },
                     images = combinedImages,
                     inlinePdfs = inlinePdfs.map { it.second }
@@ -356,7 +373,7 @@ class JudicialAiEngine {
                 throw e
             } catch (e: Exception) {
                 if (isNetworkOfflineError(e)) throw e
-                Log.w(TAG, "Custom API key failed in Step 1, falling back to Firebase AI Logic: ${e.message}")
+                Log.w(TAG, "Custom API key failed in direct judgment generation, falling back to Firebase AI Logic: ${e.message}")
             }
         }
 
@@ -391,69 +408,24 @@ class JudicialAiEngine {
                     inlineData(pdfBytes, "application/pdf")
                 }
             }
+            if (witnessBitmaps.isNotEmpty()) {
+                text("\n--- የምስክሮች ቃል እና ከችሎት የቀረቡ ሌሎች ሰነዶች ፎቶዎች (${witnessBitmaps.size} ገጾች) ---")
+                witnessBitmaps.forEachIndexed { index, bmp ->
+                    text("የምስክር/የችሎት ሰነድ ገጽ ${index + 1}:")
+                    image(bmp)
+                }
+            }
+            witnessDocs.filter { it.isPdf }.forEach { doc ->
+                inlinePdfs.firstOrNull { it.first.id == doc.id }?.second?.let { pdfBytes ->
+                    text("የምስክር/የችሎት PDF ሰነድ (${doc.fileName}):")
+                    inlineData(pdfBytes, "application/pdf")
+                }
+            }
         }
 
         return executeFirebaseWithRetryAndFallback(modelOption) { model ->
             val sb = StringBuilder()
             model.generateContentStream(multiModalContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    sb.append(delta)
-                    onStreamProgress(sb.toString())
-                }
-            }
-            sb.toString().trim()
-        }
-    }
-
-    suspend fun runStep2JudgmentDrafting(
-        caseType: CaseType,
-        fileNumber: String,
-        ethiopianDate: String,
-        judgesText: String,
-        plaintiffLabel: String,
-        defendantLabel: String,
-        judgeDirection: String,
-        step1Extraction: String,
-        styleReferences: List<CaseEntity>,
-        customApiKey: String,
-        useCustomKey: Boolean,
-        modelOption: AiModelOption,
-        onStreamProgress: (String) -> Unit
-    ): String {
-        val promptText = JudicialPrompts.buildStep2DraftingPrompt(
-            caseType = caseType,
-            fileNumber = fileNumber,
-            ethiopianDate = ethiopianDate,
-            judgesText = judgesText,
-            plaintiffLabel = plaintiffLabel,
-            defendantLabel = defendantLabel,
-            judgeDirection = judgeDirection,
-            step1Extraction = step1Extraction,
-            styleReferences = styleReferences
-        )
-
-        if (useCustomKey && customApiKey.isNotBlank()) {
-            try {
-                val result = callCustomRestGenerate(
-                    apiKey = customApiKey,
-                    modelId = modelOption.modelId,
-                    promptText = promptText,
-                    images = emptyList()
-                )
-                onStreamProgress(result)
-                return result
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isNetworkOfflineError(e)) throw e
-                Log.w(TAG, "Custom API key failed in Step 2, falling back to Firebase AI Logic: ${e.message}")
-            }
-        }
-
-        return executeFirebaseWithRetryAndFallback(modelOption) { model ->
-            val sb = StringBuilder()
-            model.generateContentStream(promptText).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     sb.append(delta)
@@ -682,12 +654,15 @@ class JudicialAiEngine {
         fileNumber: String,
         plaintiffNotes: String,
         defendantNotes: String,
+        witnessNotes: String = "",
         judgeDirection: String,
         step1Extraction: String,
         plaintiffBitmaps: List<Bitmap>,
         defendantBitmaps: List<Bitmap>,
+        witnessBitmaps: List<Bitmap> = emptyList(),
         plaintiffDocs: List<AttachedDocumentFile>,
         defendantDocs: List<AttachedDocumentFile>,
+        witnessDocs: List<AttachedDocumentFile> = emptyList(),
         customApiKey: String = "",
         useCustomKey: Boolean = false,
         modelOption: AiModelOption = AiModelOption.FLASH_LITE_35
@@ -723,14 +698,14 @@ class JudicialAiEngine {
         )
 
         val inlinePdfs = withContext(Dispatchers.IO) {
-            (plaintiffDocs + defendantDocs).filter { it.isPdf }.take(3).mapNotNull { doc ->
+            (plaintiffDocs + defendantDocs + witnessDocs).filter { it.isPdf }.take(4).mapNotNull { doc ->
                 val f = File(doc.localCachePath)
                 if (f.exists()) doc.fileName to f.readBytes() else null
             }
         }
         val textDocsSummary = buildString {
-            (plaintiffDocs + defendantDocs).filter { !it.isPdf && it.extractedText.isNotBlank() }
-                .take(2)
+            (plaintiffDocs + defendantDocs + witnessDocs).filter { !it.isPdf && it.extractedText.isNotBlank() }
+                .take(3)
                 .forEach { doc ->
                     appendLine("ሰነድ (${doc.fileName}): ${doc.extractedText.take(4000)}")
                 }
@@ -741,12 +716,15 @@ class JudicialAiEngine {
             fileNumber = fileNumber,
             plaintiffNotes = plaintiffNotes,
             defendantNotes = defendantNotes,
+            witnessNotes = witnessNotes,
             judgeDirection = judgeDirection,
             step1Extraction = step1Extraction,
             plaintiffPhotoCount = plaintiffBitmaps.size,
             defendantPhotoCount = defendantBitmaps.size,
+            witnessPhotoCount = witnessBitmaps.size,
             plaintiffDocCount = plaintiffDocs.size,
-            defendantDocCount = defendantDocs.size
+            defendantDocCount = defendantDocs.size,
+            witnessDocCount = witnessDocs.size
         )
 
         var rawJson = ""
@@ -762,7 +740,7 @@ class JudicialAiEngine {
                     apiKey = customApiKey,
                     modelId = modelOption.modelId,
                     promptText = restPrompt,
-                    images = plaintiffBitmaps.take(3) + defendantBitmaps.take(3),
+                    images = plaintiffBitmaps.take(3) + defendantBitmaps.take(3) + witnessBitmaps.take(3),
                     inlinePdfs = inlinePdfs.map { it.second },
                     systemInstructionText = "You are an Ethiopian court case triage engine. Return strictly valid JSON with Amharic text values."
                 )
@@ -779,6 +757,7 @@ class JudicialAiEngine {
                 text(prompt)
                 plaintiffBitmaps.take(3).forEach { bmp -> image(bmp) }
                 defendantBitmaps.take(3).forEach { bmp -> image(bmp) }
+                witnessBitmaps.take(3).forEach { bmp -> image(bmp) }
                 inlinePdfs.forEach { (_, bytes) -> inlineData(bytes, "application/pdf") }
                 if (textDocsSummary.isNotBlank()) {
                     text(textDocsSummary)
@@ -1227,11 +1206,8 @@ class JudicialAiEngine {
             "መሥሪያ" in lower || "መስሪያ" in lower || "workspace" in lower ->
                 VoiceCommandResult(text, VoiceCommandAction.OPEN_TAB_WORKSPACE, feedbackAmharic = "ወደ መሥሪያ ቦታ ተሸጋግሯል።")
 
-            "ጭብጥ" in lower || "ማጠቃለያ" in lower || "summary" in lower ->
-                VoiceCommandResult(text, VoiceCommandAction.RUN_STEP1_SUMMARY, feedbackAmharic = "የክርክሩ ጭብጥና ማጠቃለያ በመውጣት ላይ...")
-
-            "ውሳኔውን ጀምር" in lower || "ብይኑን ጀምር" in lower || "ረቂቅ" in lower || "draft" in lower ->
-                VoiceCommandResult(text, VoiceCommandAction.RUN_STEP2_DRAFT, feedbackAmharic = "የውሳኔ/ብይን ረቂቅ ዝግጅት ተጀምሯል።")
+            "ጭብጥ" in lower || "ውሳኔውን ጀምር" in lower || "ብይኑን ጀምር" in lower || "ረቂቅ" in lower || "ውሳኔ" in lower || "draft" in lower ->
+                VoiceCommandResult(text, VoiceCommandAction.RUN_STEP2_DRAFT, feedbackAmharic = "ከፎቶዎቹና ከመማሪያ መዝገቦች በመነሳት ውሳኔ/ብይን በቀጥታ በመዘጋጀት ላይ...")
 
             "ፍተሻ" in lower || "triage" in lower ->
                 VoiceCommandResult(text, VoiceCommandAction.RUN_TRIAGE, feedbackAmharic = "የመዝገብ ዝግጁነት ፍተሻ ተጀምሯል።")

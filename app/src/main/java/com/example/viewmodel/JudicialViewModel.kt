@@ -77,6 +77,7 @@ enum class VoiceRecordingTarget {
     WORKSPACE_JUDGE_DIRECTION,
     WORKSPACE_PLAINTIFF_NOTES,
     WORKSPACE_DEFENDANT_NOTES,
+    WORKSPACE_WITNESS_NOTES,
     LEGAL_SEARCH_DICTATION,
     ARCHIVE_SEARCH_DICTATION,
     GLOBAL_VOICE_COMMAND
@@ -84,9 +85,7 @@ enum class VoiceRecordingTarget {
 
 sealed interface GenerationStatus {
     data object Idle : GenerationStatus
-    data class RunningStep1(val progressLabel: String, val liveText: String = "") : GenerationStatus
-    data object AwaitingApproval : GenerationStatus
-    data class RunningStep2(val progressLabel: String, val liveText: String = "") : GenerationStatus
+    data class Generating(val progressLabel: String, val liveText: String = "") : GenerationStatus
     data class Refining(val progressLabel: String) : GenerationStatus
     data class Error(val message: String) : GenerationStatus
 }
@@ -99,10 +98,13 @@ data class WorkspaceUiState(
     val judgesText: String = "ኑህ መሀመድ",
     val plaintiffNotes: String = "",
     val defendantNotes: String = "",
+    val witnessNotes: String = "",
     val plaintiffImagePaths: List<String> = emptyList(),
     val defendantImagePaths: List<String> = emptyList(),
+    val witnessImagePaths: List<String> = emptyList(),
     val plaintiffDocs: List<AttachedDocumentFile> = emptyList(),
     val defendantDocs: List<AttachedDocumentFile> = emptyList(),
+    val witnessDocs: List<AttachedDocumentFile> = emptyList(),
     val judgeDirection: String = "",
     val step1Extraction: String = "",
     val draftText: String = "",
@@ -307,9 +309,6 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 val existing = repository.getCaseById(loadedSettings.activeCaseId)
                 if (existing != null && !existing.isArchived) {
                     loadWorkspaceFromEntity(existing)
-                    if (existing.step1ExtractionText.isNotBlank() && existing.draftText.isBlank()) {
-                        _generationStatus.value = GenerationStatus.AwaitingApproval
-                    }
                 }
             }
         }
@@ -412,6 +411,10 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         updateWorkspace { it.copy(defendantNotes = value) }
     }
 
+    fun updateWitnessNotes(value: String) {
+        updateWorkspace { it.copy(witnessNotes = value) }
+    }
+
     fun updateJudgeDirection(value: String) {
         updateWorkspace { it.copy(judgeDirection = value) }
     }
@@ -510,14 +513,64 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun addWitnessImages(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val saved = ImageProcessor.compressAndSaveImages(appContext, uris)
+            if (saved.isNotEmpty()) {
+                updateWorkspace { current ->
+                    current.copy(witnessImagePaths = current.witnessImagePaths + saved)
+                }
+                _toastMessage.value = "${saved.size} የምስክር/ችሎት ሰነድ ፎቶ(ዎች) ተጨምረዋል"
+            }
+        }
+    }
+
+    fun removeWitnessImage(path: String) {
+        ImageProcessor.deleteImageFile(path)
+        updateWorkspace { current ->
+            current.copy(witnessImagePaths = current.witnessImagePaths.filterNot { it == path })
+        }
+    }
+
+    fun addWitnessDocuments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val added = mutableListOf<AttachedDocumentFile>()
+            uris.forEach { uri ->
+                DocumentImporter.prepareDocumentForAi(appContext, uri).fold(
+                    onSuccess = { added.add(it) },
+                    onFailure = { err -> _toastMessage.value = err.message ?: "ሰነዱን መጫን አልተቻለም።" }
+                )
+            }
+            if (added.isNotEmpty()) {
+                updateWorkspace { current ->
+                    current.copy(witnessDocs = current.witnessDocs + added)
+                }
+                _toastMessage.value = "${added.size} የምስክር/ችሎት ሰነድ(ዶች) ተጨምረዋል"
+            }
+        }
+    }
+
+    fun removeWitnessDocument(docId: String) {
+        val target = _workspace.value.witnessDocs.firstOrNull { it.id == docId }
+        if (target != null) DocumentImporter.deleteCachedDocument(target)
+        updateWorkspace { current ->
+            current.copy(witnessDocs = current.witnessDocs.filterNot { it.id == docId })
+        }
+    }
+
     fun runCaseTriageEvaluation() {
         val state = _workspace.value
         if (state.plaintiffImagePaths.isEmpty() &&
             state.defendantImagePaths.isEmpty() &&
+            state.witnessImagePaths.isEmpty() &&
             state.plaintiffDocs.isEmpty() &&
             state.defendantDocs.isEmpty() &&
+            state.witnessDocs.isEmpty() &&
             state.plaintiffNotes.isBlank() &&
             state.defendantNotes.isBlank() &&
+            state.witnessNotes.isBlank() &&
             state.step1Extraction.isBlank()
         ) {
             _toastMessage.value = "የመዝገብ ፍተሻ ለማድረግ መጀመሪያ ፎቶ፣ ሰነድ ወይም ማስታወሻ ያስገቡ።"
@@ -530,18 +583,22 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             val currentSettings = settings.value
             val pBitmaps = ImageProcessor.loadBitmaps(state.plaintiffImagePaths.take(3))
             val dBitmaps = ImageProcessor.loadBitmaps(state.defendantImagePaths.take(3))
+            val wBitmaps = ImageProcessor.loadBitmaps(state.witnessImagePaths.take(3))
             try {
                 val result = aiEngine.evaluateCaseTriage(
                     selectedCaseType = state.caseType,
                     fileNumber = state.fileNumber,
                     plaintiffNotes = state.plaintiffNotes,
                     defendantNotes = state.defendantNotes,
+                    witnessNotes = state.witnessNotes,
                     judgeDirection = state.judgeDirection,
                     step1Extraction = state.step1Extraction,
                     plaintiffBitmaps = pBitmaps,
                     defendantBitmaps = dBitmaps,
+                    witnessBitmaps = wBitmaps,
                     plaintiffDocs = state.plaintiffDocs,
                     defendantDocs = state.defendantDocs,
+                    witnessDocs = state.witnessDocs,
                     customApiKey = currentSettings.customApiKey,
                     useCustomKey = currentSettings.useCustomApiKey,
                     modelOption = AiModelOption.fromModelId(currentSettings.preferredModelId)
@@ -556,6 +613,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             } finally {
                 pBitmaps.forEach { it.recycle() }
                 dBitmaps.forEach { it.recycle() }
+                wBitmaps.forEach { it.recycle() }
                 _isTriagingCase.value = false
             }
         }
@@ -593,28 +651,21 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun updateStep1Extraction(value: String) {
-        updateWorkspace { it.copy(step1Extraction = value) }
-        if (_generationStatus.value is GenerationStatus.Error) {
-            _generationStatus.value = if (value.isNotBlank()) {
-                GenerationStatus.AwaitingApproval
-            } else {
-                GenerationStatus.Idle
-            }
-        }
-    }
-
-    fun runStep1ExtractionOnly() {
+    fun generateJudgmentDirectly() {
         val state = _workspace.value
         if (state.plaintiffImagePaths.isEmpty() &&
             state.defendantImagePaths.isEmpty() &&
+            state.witnessImagePaths.isEmpty() &&
             state.plaintiffDocs.isEmpty() &&
             state.defendantDocs.isEmpty() &&
+            state.witnessDocs.isEmpty() &&
             state.plaintiffNotes.isBlank() &&
-            state.defendantNotes.isBlank()
+            state.defendantNotes.isBlank() &&
+            state.witnessNotes.isBlank() &&
+            state.judgeDirection.isBlank()
         ) {
             _generationStatus.value = GenerationStatus.Error(
-                "እባክዎ ቢያንስ የከሳሽ ወይም የተከሳሽ ፎቶዎች፣ ሰነድ (PDF/DOCX) ወይም ማስታወሻ ያስገቡ።"
+                "እባክዎ ቢያንስ የከሳሽ፣ የተከሳሽ ወይም የምስክር/ችሎት ፎቶዎች፣ ሰነድ (PDF/DOCX) ወይም ማስታወሻ ያስገቡ።"
             )
             return
         }
@@ -627,122 +678,62 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             val useCustomKey = currentSettings.useCustomApiKey
 
             try {
-                _generationStatus.value = GenerationStatus.RunningStep1(
-                    progressLabel = "ደረጃ 1/2፡ ፎቶዎችንና ሰነዶችን ማንበብ፣ ፍሬ ነገር ማጠቃለል እና ጭብጥ መቅረጽ..."
+                _generationStatus.value = GenerationStatus.Generating(
+                    progressLabel = "ከፎቶዎቹ ክስና መከራከሪያን ማጠቃለል፣ ጭብጥ መያዝ እና ከመማሪያ መዝገቦች በመማር የሕግ ትንታኔ እየተዘጋጀ ነው..."
                 )
 
+                val styleRefs = repository.getStyleReferencesFor(state.caseType)
                 val pBitmaps = ImageProcessor.loadBitmaps(state.plaintiffImagePaths)
                 val dBitmaps = ImageProcessor.loadBitmaps(state.defendantImagePaths)
+                val wBitmaps = ImageProcessor.loadBitmaps(state.witnessImagePaths)
 
-                val step1Result = try {
-                    aiEngine.runStep1Extraction(
+                val directDraft = try {
+                    aiEngine.runDirectJudgmentFromEvidence(
                         caseType = state.caseType,
                         fileNumber = state.fileNumber,
                         ethiopianDate = state.ethiopianDate,
                         judgesText = state.judgesText,
                         plaintiffLabel = state.plaintiffNotes,
                         defendantLabel = state.defendantNotes,
+                        witnessLabel = state.witnessNotes,
                         judgeDirection = state.judgeDirection,
                         plaintiffBitmaps = pBitmaps,
                         defendantBitmaps = dBitmaps,
+                        witnessBitmaps = wBitmaps,
                         plaintiffDocs = state.plaintiffDocs,
                         defendantDocs = state.defendantDocs,
+                        witnessDocs = state.witnessDocs,
+                        styleReferences = styleRefs,
                         customApiKey = customKey,
                         useCustomKey = useCustomKey,
                         modelOption = modelOption,
                         onStreamProgress = { partial ->
-                            _generationStatus.value = GenerationStatus.RunningStep1(
-                                progressLabel = "ደረጃ 1/2፡ የክርክሩ ማጠቃለያና ጭብጦች እየተዘጋጁ ነው...",
+                            _generationStatus.value = GenerationStatus.Generating(
+                                progressLabel = "ከፎቶዎቹ ጭብጥ ይዞ ጥልቅ የሕግ ትንታኔና ውሳኔ/ብይን እየተጻፈ ነው...",
                                 liveText = partial
                             )
+                            _workspace.update { it.copy(draftText = partial) }
                         }
                     )
                 } finally {
                     pBitmaps.forEach { it.recycle() }
                     dBitmaps.forEach { it.recycle() }
+                    wBitmaps.forEach { it.recycle() }
                 }
 
-                if (step1Result.isBlank()) {
-                    _generationStatus.value = GenerationStatus.Error("የክርክሩን ጭብጥና ማጠቃለያ ማውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።")
+                if (directDraft.isBlank()) {
+                    _generationStatus.value = GenerationStatus.Error("የፍርድ/ብይን ረቂቅ ማመንጨት አልተሳካም። እባክዎ እንደገና ይሞክሩ።")
                     return@launch
                 }
 
                 updateWorkspace(immediate = true) {
                     it.copy(
-                        step1Extraction = step1Result,
-                        draftText = "",
-                        isSavedToArchive = false
-                    )
-                }
-                _generationStatus.value = GenerationStatus.AwaitingApproval
-                _toastMessage.value = "የክርክሩ ጭብጥና ማጠቃለያ ተዘጋጅቷል። መርምረው «ውሳኔ ወይም ብይኑን ጀምር» ይጫኑ።"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Step 1 extraction failed", e)
-                _generationStatus.value = GenerationStatus.Error(aiEngine.toAmharicErrorMessage(e))
-            }
-        }
-    }
-
-    fun proceedToStep2Drafting() {
-        val state = _workspace.value
-        if (state.step1Extraction.isBlank()) {
-            _generationStatus.value = GenerationStatus.Error(
-                "ውሳኔ/ብይን ከመጀመርዎ በፊት መጀመሪያ የክርክሩን ጭብጥና ማጠቃለያ ያውጡ።"
-            )
-            return
-        }
-
-        activeGenerationJob?.cancel()
-        activeGenerationJob = viewModelScope.launch {
-            val currentSettings = settings.value
-            val modelOption = AiModelOption.fromModelId(currentSettings.preferredModelId)
-            val customKey = currentSettings.customApiKey
-            val useCustomKey = currentSettings.useCustomApiKey
-
-            try {
-                _generationStatus.value = GenerationStatus.RunningStep2(
-                    progressLabel = "ደረጃ 2/2፡ በጸደቀው ጭብጥና ከማህደር ስልት በመማር ጥልቅ ውሳኔ/ብይን እየተጻፈ ነው..."
-                )
-
-                val styleRefs = repository.getStyleReferencesFor(state.caseType)
-
-                val step2Result = aiEngine.runStep2JudgmentDrafting(
-                    caseType = state.caseType,
-                    fileNumber = state.fileNumber,
-                    ethiopianDate = state.ethiopianDate,
-                    judgesText = state.judgesText,
-                    plaintiffLabel = state.plaintiffNotes,
-                    defendantLabel = state.defendantNotes,
-                    judgeDirection = state.judgeDirection,
-                    step1Extraction = state.step1Extraction,
-                    styleReferences = styleRefs,
-                    customApiKey = customKey,
-                    useCustomKey = useCustomKey,
-                    modelOption = modelOption,
-                    onStreamProgress = { partial ->
-                        _generationStatus.value = GenerationStatus.RunningStep2(
-                            progressLabel = "ደረጃ 2/2፡ የፍርድ/ብይን ረቂቅ እየተጻፈ ነው...",
-                            liveText = partial
-                        )
-                        _workspace.update { it.copy(draftText = partial) }
-                    }
-                )
-
-                if (step2Result.isBlank()) {
-                    _generationStatus.value = GenerationStatus.Error("የፍርድ ረቂቅ ማመንጨት አልተሳካም።")
-                    return@launch
-                }
-
-                updateWorkspace(immediate = true) {
-                    it.copy(
-                        draftText = step2Result,
+                        draftText = directDraft,
                         isSavedToArchive = false
                     )
                 }
                 _generationStatus.value = GenerationStatus.Idle
-                _toastMessage.value = "የውሳኔ/ብይን ረቂቅ በጥልቀት ተዘጋጅቷል።"
+                _toastMessage.value = "ከፎቶዎቹና ከመማሪያ መዝገቦች በመነሳት ውሳኔ/ብይን በቀጥታ ተዘጋጅቷል።"
                 JudicialNotificationHelper.notifyJudgmentReady(
                     context = appContext,
                     fileNumber = state.fileNumber,
@@ -751,7 +742,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Step 2 drafting failed", e)
+                Log.e(TAG, "Direct judgment generation failed", e)
                 _generationStatus.value = GenerationStatus.Error(aiEngine.toAmharicErrorMessage(e))
             }
         }
@@ -859,6 +850,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     ethiopianDate = state.ethiopianDate,
                     plaintiffNotes = state.plaintiffNotes,
                     defendantNotes = state.defendantNotes,
+                    witnessNotes = state.witnessNotes,
                     judgeDirection = state.judgeDirection,
                     step1Extraction = state.step1Extraction,
                     draftExcerpt = state.draftText,
@@ -995,6 +987,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                         ethiopianDate = state.ethiopianDate,
                         plaintiffNotes = state.plaintiffNotes,
                         defendantNotes = state.defendantNotes,
+                        witnessNotes = state.witnessNotes,
                         judgeDirection = state.judgeDirection,
                         step1Extraction = state.step1Extraction,
                         draftExcerpt = state.draftText,
@@ -1498,6 +1491,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             VoiceRecordingTarget.WORKSPACE_JUDGE_DIRECTION -> "የዳኛው የዳኝነት አቋም/መመሪያ ንግግር"
             VoiceRecordingTarget.WORKSPACE_PLAINTIFF_NOTES -> "የከሳሽ / ይግባኝ ባይ ክስ ማስታወሻ"
             VoiceRecordingTarget.WORKSPACE_DEFENDANT_NOTES -> "የተከሳሽ / መልስ ሰጪ መልስ ማስታወሻ"
+            VoiceRecordingTarget.WORKSPACE_WITNESS_NOTES -> "የምስክሮች ቃል ወይም ከችሎት የቀረበ ሰነድ ማስታወሻ"
             VoiceRecordingTarget.LEGAL_SEARCH_DICTATION -> "የሰበር ውሳኔ፣ የኢትዮጵያ ሕግ አንቀጽ ወይም የመዝገብ ቁጥር ፍለጋ ቃል"
             VoiceRecordingTarget.ARCHIVE_SEARCH_DICTATION -> "በማህደር ውስጥ መዝገብ ቁጥር፣ የዳኛ ስም ወይም የሕግ ጭብጥ ፍለጋ"
             VoiceRecordingTarget.GLOBAL_VOICE_COMMAND -> "የዳኛ ኑህ የድምፅ ትዕዛዝ (መዝገብ መክፈት፣ መፈለግ፣ ወደ ገጽ መግባት)"
@@ -1607,6 +1601,15 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                         current.copy(defendantNotes = next)
                     }
                     _toastMessage.value = "ድምፁ ወደ «የተከሳሽ ማስታወሻ» ተገልብጧል።"
+                }
+
+                VoiceRecordingTarget.WORKSPACE_WITNESS_NOTES -> {
+                    _transcribedDraftPreview.value = transcript
+                    updateWorkspace { current ->
+                        val next = if (current.witnessNotes.isBlank()) transcript else "${current.witnessNotes.trim()}\n$transcript"
+                        current.copy(witnessNotes = next)
+                    }
+                    _toastMessage.value = "ድምፁ ወደ «የምስክሮች ቃል / የችሎት ሰነድ ማስታወሻ» ተገልብጧል።"
                 }
 
                 VoiceRecordingTarget.LEGAL_SEARCH_DICTATION -> {
@@ -1756,16 +1759,11 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 runCaseTriageEvaluation()
             }
 
-            VoiceCommandAction.RUN_STEP1_SUMMARY -> {
-                _activeTab.value = NavTab.WORKSPACE
-                _showVoiceCommandModal.value = false
-                runStep1ExtractionOnly()
-            }
-
+            VoiceCommandAction.RUN_STEP1_SUMMARY,
             VoiceCommandAction.RUN_STEP2_DRAFT -> {
                 _activeTab.value = NavTab.WORKSPACE
                 _showVoiceCommandModal.value = false
-                proceedToStep2Drafting()
+                generateJudgmentDirectly()
             }
 
             VoiceCommandAction.SAVE_TO_ARCHIVE -> {
@@ -2250,6 +2248,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             if (state.step1Extraction.isNotBlank()) append(" • ${state.step1Extraction.take(400)}")
             if (state.plaintiffNotes.isNotBlank()) append(" • ${state.plaintiffNotes.take(200)}")
             if (state.defendantNotes.isNotBlank()) append(" • ${state.defendantNotes.take(200)}")
+            if (state.witnessNotes.isNotBlank()) append(" • ${state.witnessNotes.take(200)}")
         }.trim()
         if (combinedConcept.length <= state.caseType.amharicLabel.length) {
             _toastMessage.value = "ለማዛመድ መጀመሪያ በመሥሪያ ቦታ መዝገብ ወይም ጭብጥ ይኑርዎት።"
@@ -2272,6 +2271,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             judgesText = entity.judgesText.ifBlank { "ኑህ መሀመድ" },
             plaintiffNotes = entity.plaintiffLabel,
             defendantNotes = entity.defendantLabel,
+            witnessNotes = entity.witnessNotes,
             judgeDirection = entity.judgeDirection,
             step1Extraction = entity.step1ExtractionText,
             draftText = entity.draftText,
@@ -2462,8 +2462,10 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             judgesText = entity.judgesText.ifBlank { "ኑህ መሀመድ" },
             plaintiffNotes = entity.plaintiffLabel,
             defendantNotes = entity.defendantLabel,
+            witnessNotes = entity.witnessNotes,
             plaintiffImagePaths = JudicialRepository.decodeStringList(entity.plaintiffImagePathsJson),
             defendantImagePaths = JudicialRepository.decodeStringList(entity.defendantImagePathsJson),
+            witnessImagePaths = JudicialRepository.decodeStringList(entity.witnessImagePathsJson),
             judgeDirection = entity.judgeDirection,
             step1Extraction = entity.step1ExtractionText,
             draftText = entity.draftText,
@@ -2481,8 +2483,10 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         judgesText = state.judgesText,
         plaintiffLabel = state.plaintiffNotes,
         defendantLabel = state.defendantNotes,
+        witnessNotes = state.witnessNotes,
         plaintiffImagePathsJson = JudicialRepository.encodeStringList(state.plaintiffImagePaths),
         defendantImagePathsJson = JudicialRepository.encodeStringList(state.defendantImagePaths),
+        witnessImagePathsJson = JudicialRepository.encodeStringList(state.witnessImagePaths),
         judgeDirection = state.judgeDirection,
         step1ExtractionText = state.step1Extraction,
         draftText = state.draftText,

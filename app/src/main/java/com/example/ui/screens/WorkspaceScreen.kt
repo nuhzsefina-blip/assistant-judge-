@@ -133,21 +133,24 @@ fun WorkspaceScreen(
     onToggleQuickJudge: (String) -> Unit,
     onPlaintiffNotesChange: (String) -> Unit,
     onDefendantNotesChange: (String) -> Unit,
+    onWitnessNotesChange: (String) -> Unit,
     onJudgeDirectionChange: (String) -> Unit,
     onAddPlaintiffImages: (List<Uri>) -> Unit,
     onRemovePlaintiffImage: (String) -> Unit,
     onAddDefendantImages: (List<Uri>) -> Unit,
     onRemoveDefendantImage: (String) -> Unit,
+    onAddWitnessImages: (List<Uri>) -> Unit,
+    onRemoveWitnessImage: (String) -> Unit,
     onAddPlaintiffDocs: (List<Uri>) -> Unit,
     onRemovePlaintiffDoc: (String) -> Unit,
     onAddDefendantDocs: (List<Uri>) -> Unit,
     onRemoveDefendantDoc: (String) -> Unit,
+    onAddWitnessDocs: (List<Uri>) -> Unit,
+    onRemoveWitnessDoc: (String) -> Unit,
     isTriagingCase: Boolean,
     onRunTriageClick: () -> Unit,
     onApplyTriageCaseType: () -> Unit,
-    onRunStep1Click: () -> Unit,
-    onStep1ExtractionChange: (String) -> Unit,
-    onStartDraftingClick: () -> Unit,
+    onGenerateJudgmentClick: () -> Unit,
     onDiscussWithCompanionClick: () -> Unit,
     isRecordingAudio: Boolean,
     recordingDurationSec: Int,
@@ -217,6 +220,12 @@ fun WorkspaceScreen(
         if (uris.isNotEmpty()) onAddDefendantImages(uris)
     }
 
+    val witnessPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
+    ) { uris ->
+        if (uris.isNotEmpty()) onAddWitnessImages(uris)
+    }
+
     val plaintiffDocPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -227,6 +236,12 @@ fun WorkspaceScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) onAddDefendantDocs(uris)
+    }
+
+    val witnessDocPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) onAddWitnessDocs(uris)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -246,6 +261,7 @@ fun WorkspaceScreen(
                     WorkspaceInputColumn(
                         state = state,
                         generationStatus = generationStatus,
+                        archiveCount = archiveCount,
                         selectedAudioTarget = selectedAudioTarget,
                         isRecordingAudio = isRecordingAudio,
                         recordingDurationSec = recordingDurationSec,
@@ -267,6 +283,7 @@ fun WorkspaceScreen(
                         onToggleQuickJudge = onToggleQuickJudge,
                         onPlaintiffNotesChange = onPlaintiffNotesChange,
                         onDefendantNotesChange = onDefendantNotesChange,
+                        onWitnessNotesChange = onWitnessNotesChange,
                         onJudgeDirectionChange = onJudgeDirectionChange,
                         onPickPlaintiffPhotos = {
                             plaintiffPicker.launch(
@@ -300,13 +317,28 @@ fun WorkspaceScreen(
                             )
                         },
                         onRemoveDefendantDoc = onRemoveDefendantDoc,
+                        onPickWitnessPhotos = {
+                            witnessPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onRemoveWitnessImage = onRemoveWitnessImage,
+                        onPickWitnessDocs = {
+                            witnessDocPicker.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "text/plain",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                )
+                            )
+                        },
+                        onRemoveWitnessDoc = onRemoveWitnessDoc,
                         isTriagingCase = isTriagingCase,
                         onRunTriageClick = onRunTriageClick,
                         onApplyTriageCaseType = onApplyTriageCaseType,
                         onZoomImage = { path, title -> zoomImagePath = path to title },
                         onOpenDocViewer = onOpenDocViewer,
-                        onRunStep1Click = onRunStep1Click,
-                        onStartDraftingClick = onStartDraftingClick
+                        onGenerateJudgmentClick = onGenerateJudgmentClick
                     )
                 }
 
@@ -318,8 +350,6 @@ fun WorkspaceScreen(
                         state = state,
                         generationStatus = generationStatus,
                         archiveCount = archiveCount,
-                        onStep1ExtractionChange = onStep1ExtractionChange,
-                        onStartDraftingClick = onStartDraftingClick,
                         onDiscussWithCompanionClick = onDiscussWithCompanionClick,
                         onGradeSelect = onGradeSelect,
                         onSaveToArchive = onSaveToArchive,
@@ -347,6 +377,7 @@ fun WorkspaceScreen(
                 WorkspaceInputColumn(
                     state = state,
                     generationStatus = generationStatus,
+                    archiveCount = archiveCount,
                     selectedAudioTarget = selectedAudioTarget,
                     isRecordingAudio = isRecordingAudio,
                     recordingDurationSec = recordingDurationSec,
@@ -368,6 +399,7 @@ fun WorkspaceScreen(
                     onToggleQuickJudge = onToggleQuickJudge,
                     onPlaintiffNotesChange = onPlaintiffNotesChange,
                     onDefendantNotesChange = onDefendantNotesChange,
+                    onWitnessNotesChange = onWitnessNotesChange,
                     onJudgeDirectionChange = onJudgeDirectionChange,
                     onPickPlaintiffPhotos = {
                         plaintiffPicker.launch(
@@ -401,21 +433,34 @@ fun WorkspaceScreen(
                         )
                     },
                     onRemoveDefendantDoc = onRemoveDefendantDoc,
+                    onPickWitnessPhotos = {
+                        witnessPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onRemoveWitnessImage = onRemoveWitnessImage,
+                    onPickWitnessDocs = {
+                        witnessDocPicker.launch(
+                            arrayOf(
+                                "application/pdf",
+                                "text/plain",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                            )
+                        )
+                    },
+                    onRemoveWitnessDoc = onRemoveWitnessDoc,
                     isTriagingCase = isTriagingCase,
                     onRunTriageClick = onRunTriageClick,
                     onApplyTriageCaseType = onApplyTriageCaseType,
                     onZoomImage = { path, title -> zoomImagePath = path to title },
                     onOpenDocViewer = onOpenDocViewer,
-                    onRunStep1Click = onRunStep1Click,
-                    onStartDraftingClick = onStartDraftingClick
+                    onGenerateJudgmentClick = onGenerateJudgmentClick
                 )
 
                 WorkspaceOutputColumn(
                     state = state,
                     generationStatus = generationStatus,
                     archiveCount = archiveCount,
-                    onStep1ExtractionChange = onStep1ExtractionChange,
-                    onStartDraftingClick = onStartDraftingClick,
                     onDiscussWithCompanionClick = onDiscussWithCompanionClick,
                     onGradeSelect = onGradeSelect,
                     onSaveToArchive = onSaveToArchive,
@@ -450,6 +495,7 @@ fun WorkspaceScreen(
 private fun WorkspaceInputColumn(
     state: WorkspaceUiState,
     generationStatus: GenerationStatus,
+    archiveCount: Int,
     selectedAudioTarget: VoiceRecordingTarget,
     isRecordingAudio: Boolean,
     recordingDurationSec: Int,
@@ -465,6 +511,7 @@ private fun WorkspaceInputColumn(
     onToggleQuickJudge: (String) -> Unit,
     onPlaintiffNotesChange: (String) -> Unit,
     onDefendantNotesChange: (String) -> Unit,
+    onWitnessNotesChange: (String) -> Unit,
     onJudgeDirectionChange: (String) -> Unit,
     onPickPlaintiffPhotos: () -> Unit,
     onRemovePlaintiffImage: (String) -> Unit,
@@ -474,16 +521,18 @@ private fun WorkspaceInputColumn(
     onRemoveDefendantImage: (String) -> Unit,
     onPickDefendantDocs: () -> Unit,
     onRemoveDefendantDoc: (String) -> Unit,
+    onPickWitnessPhotos: () -> Unit,
+    onRemoveWitnessImage: (String) -> Unit,
+    onPickWitnessDocs: () -> Unit,
+    onRemoveWitnessDoc: (String) -> Unit,
     isTriagingCase: Boolean,
     onRunTriageClick: () -> Unit,
     onApplyTriageCaseType: () -> Unit,
     onZoomImage: (String, String) -> Unit,
     onOpenDocViewer: (DocViewerPayload) -> Unit,
-    onRunStep1Click: () -> Unit,
-    onStartDraftingClick: () -> Unit
+    onGenerateJudgmentClick: () -> Unit
 ) {
-    val isBusy = generationStatus is GenerationStatus.RunningStep1 ||
-        generationStatus is GenerationStatus.RunningStep2
+    val isBusy = generationStatus is GenerationStatus.Generating
 
     // 1. Metadata Card (የመዝገብ መረጃዎች)
     Surface(
@@ -704,7 +753,8 @@ private fun WorkspaceInputColumn(
                         listOf(
                             VoiceRecordingTarget.WORKSPACE_JUDGE_DIRECTION to "ለዳኛው መመሪያ",
                             VoiceRecordingTarget.WORKSPACE_PLAINTIFF_NOTES to "ለከሳሽ ማስታወሻ",
-                            VoiceRecordingTarget.WORKSPACE_DEFENDANT_NOTES to "ለተከሳሽ ማስታወሻ"
+                            VoiceRecordingTarget.WORKSPACE_DEFENDANT_NOTES to "ለተከሳሽ ማስታወሻ",
+                            VoiceRecordingTarget.WORKSPACE_WITNESS_NOTES to "ለምስክር/ችሎት"
                         ).forEach { (tgt, label) ->
                             val selected = selectedAudioTarget == tgt
                             Surface(
@@ -870,6 +920,34 @@ private fun WorkspaceInputColumn(
         }
     )
 
+    // 3.1 Witness Statements & Other Court-Submitted Exhibits Card
+    PartyEvidenceCard(
+        title = "3. የምስክሮች ቃል እና ከችሎት የቀረቡ ሌሎች ሰነዶች",
+        subtitle = "Witness Statements & Court Exhibits (Photos / PDF / DOCX / TXT)",
+        accentColor = JudicialGold,
+        buttonContainerColor = JudicialGoldTint,
+        imagePaths = state.witnessImagePaths,
+        attachedDocs = state.witnessDocs,
+        notesValue = state.witnessNotes,
+        notesPlaceholder = "አማራጭ የምስክሮች ቃል ወይም ከችሎት የቀረበ ተጨማሪ ሰነድ ማስታወሻ...",
+        testTagPrefix = "witness",
+        onPickPhotos = onPickWitnessPhotos,
+        onRemovePhoto = onRemoveWitnessImage,
+        onPickDocs = onPickWitnessDocs,
+        onRemoveDoc = onRemoveWitnessDoc,
+        onNotesChange = onWitnessNotesChange,
+        onZoomPhoto = { path -> onZoomImage(path, "የምስክሮች ቃል / የችሎት ሰነድ") },
+        onOpenDoc = { doc ->
+            onOpenDocViewer(
+                DocViewerPayload(
+                    title = doc.fileName,
+                    subtitle = "የምስክሮች ቃል / ከችሎት የቀረበ ሰነድ",
+                    bodyText = doc.extractedText
+                )
+            )
+        }
+    )
+
     // 3.5 Calibrated Case Triage & Decision Readiness Card (Sort, Score & Decide)
     CaseTriageSection(
         currentCaseType = state.caseType,
@@ -879,9 +957,18 @@ private fun WorkspaceInputColumn(
         onApplyRecommendedType = onApplyTriageCaseType
     )
 
-    // 4. Primary Gold Action Button (Step 1 Extraction & Issue Framing First)
+    if (archiveCount > 0) {
+        Text(
+            text = "📚 ከ $archiveCount የማህደር መማሪያ መዝገቦች ትምህርት በመውሰድ በቀጥታ ይሰራል",
+            style = MaterialTheme.typography.bodySmall,
+            color = EmeraldTeal,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+
+    // 4. Primary Gold Action Button (Direct Autonomous Judgment/Decree Generation)
     Button(
-        onClick = onRunStep1Click,
+        onClick = onGenerateJudgmentClick,
         enabled = !isBusy,
         colors = ButtonDefaults.buttonColors(
             containerColor = JudicialGold,
@@ -903,26 +990,22 @@ private fun WorkspaceInputColumn(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = if (generationStatus is GenerationStatus.RunningStep1) {
-                    "ደረጃ 1/2፡ ጭብጥና ማጠቃለያ እየተዘጋጀ ነው..."
-                } else {
-                    "ደረጃ 2/2፡ ጥልቅ ውሳኔ/ብይን እየተጻፈ ነው..."
-                },
+                text = "ጭብጥ ይዞ የሕግ ትንታኔና ውሳኔ እየተዘጋጀ ነው...",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
         } else {
             Icon(
-                imageVector = Icons.Default.AutoAwesome,
+                imageVector = Icons.Default.Gavel,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = if (state.step1Extraction.isNotBlank()) {
-                    "1. ጭብጥና ማጠቃለያውን እንደገና አውጣ"
+                text = if (state.draftText.isNotBlank()) {
+                    "ውሳኔ / ብይን እንደገና በቀጥታ አዘጋጅ"
                 } else {
-                    "1. የክርክሩን ጭብጥና ማጠቃለያ (Summary) አውጣ"
+                    "ውሳኔ ወይም ብይን በቀጥታ አዘጋጅ"
                 },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
@@ -930,32 +1013,9 @@ private fun WorkspaceInputColumn(
         }
     }
 
-    // Two-step live progress, awaiting-approval notice, or error card
+    // Live generation progress or error card
     when (generationStatus) {
-        is GenerationStatus.RunningStep1 -> {
-            StepProgressBanner(
-                stepLabel = generationStatus.progressLabel,
-                accent = EmeraldTeal
-            )
-        }
-
-        GenerationStatus.AwaitingApproval -> {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = EmeraldTealTint,
-                border = BorderStroke(1.dp, EmeraldTeal),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "✓ የክርክሩ ጭብጥና ማጠቃለያ ተዘጋጅቷል። መርምረው ካረጋገጡ በኋላ «ውሳኔ ወይም ብይኑን ጀምር» የሚለውን ቁልፍ ይጫኑ።",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = EmeraldTeal,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
-
-        is GenerationStatus.RunningStep2 -> {
+        is GenerationStatus.Generating -> {
             StepProgressBanner(
                 stepLabel = generationStatus.progressLabel,
                 accent = JudicialGold
@@ -988,13 +1048,7 @@ private fun WorkspaceInputColumn(
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedButton(
-                        onClick = {
-                            if (state.step1Extraction.isBlank()) {
-                                onRunStep1Click()
-                            } else {
-                                onStartDraftingClick()
-                            }
-                        },
+                        onClick = onGenerateJudgmentClick,
                         border = BorderStroke(1.dp, CoralDanger)
                     ) {
                         Text("ድገም", color = CoralDanger)
@@ -1470,8 +1524,6 @@ private fun WorkspaceOutputColumn(
     state: WorkspaceUiState,
     generationStatus: GenerationStatus,
     archiveCount: Int,
-    onStep1ExtractionChange: (String) -> Unit,
-    onStartDraftingClick: () -> Unit,
     onDiscussWithCompanionClick: () -> Unit,
     onGradeSelect: (DraftGrade) -> Unit,
     onSaveToArchive: () -> Unit,
@@ -1489,283 +1541,12 @@ private fun WorkspaceOutputColumn(
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
-    var isEditingStep1 by remember { mutableStateOf(false) }
-    var showStep1VoiceReader by remember { mutableStateOf(false) }
     var showDraftVoiceReader by remember { mutableStateOf(false) }
     var chatExpanded by remember { mutableStateOf(state.chatMessages.isNotEmpty()) }
     var chatInput by remember { mutableStateOf("") }
 
-    val step1VoiceSourceId = "workspace_step1_${state.caseId}"
     val draftVoiceSourceId = "workspace_draft_${state.caseId}"
-    val isStep1VoiceActive = voiceQueueState.sourceId == step1VoiceSourceId && voiceQueueState.totalChunks > 0
     val isDraftVoiceActive = voiceQueueState.sourceId == draftVoiceSourceId && voiceQueueState.totalChunks > 0
-
-    val isBusy = generationStatus is GenerationStatus.RunningStep1 ||
-        generationStatus is GenerationStatus.RunningStep2
-
-    val showStep1Card = generationStatus is GenerationStatus.RunningStep1 ||
-        generationStatus is GenerationStatus.AwaitingApproval ||
-        state.step1Extraction.isNotBlank()
-
-    // Step 1 Summary & Framed Issues Approval Card
-    if (showStep1Card) {
-        val awaitingJudgeDecision = generationStatus is GenerationStatus.AwaitingApproval ||
-            (state.step1Extraction.isNotBlank() && state.draftText.isBlank() && !isBusy)
-
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                width = if (awaitingJudgeDecision) 1.6.dp else 1.dp,
-                color = if (awaitingJudgeDecision) EmeraldTeal else MaterialTheme.colorScheme.outline
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("step1_summary_review_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "1. የክርክሩ ጭብጥና ማጠቃለያ (Summary)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = EmeraldTeal
-                        )
-                        Text(
-                            text = when {
-                                generationStatus is GenerationStatus.RunningStep1 ->
-                                    "ከፎቶዎቹ ላይ ጭብጦችና ፍሬ ነገር እየተለዩ ነው..."
-                                awaitingJudgeDecision ->
-                                    "የዳኛው ፈቃድ ይጠበቃል — መርምረው ውሳኔ/ብይኑን ያስጀምሩ"
-                                else ->
-                                    "የጸደቀ የመዝገብ ማጠቃለያና ጭብጦች"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (awaitingJudgeDecision) JudicialGold else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (state.step1Extraction.isNotBlank() && generationStatus !is GenerationStatus.RunningStep1) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (showStep1VoiceReader || isStep1VoiceActive) DefendantBlueTint else MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (showStep1VoiceReader || isStep1VoiceActive) DefendantBlue else MaterialTheme.colorScheme.outline
-                                ),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { showStep1VoiceReader = !showStep1VoiceReader }
-                                    .testTag("toggle_step1_voice_reader_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.RecordVoiceOver,
-                                        contentDescription = "በድምፅ አንብብ",
-                                        tint = if (showStep1VoiceReader || isStep1VoiceActive) DefendantBlue else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "አንብብ",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (showStep1VoiceReader || isStep1VoiceActive) DefendantBlue else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isEditingStep1) JudicialGoldTint else MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isEditingStep1) JudicialGold else MaterialTheme.colorScheme.outline
-                                ),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { isEditingStep1 = !isEditingStep1 }
-                                    .testTag("toggle_edit_step1_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isEditingStep1) Icons.Default.Visibility else Icons.Default.Edit,
-                                        contentDescription = null,
-                                        tint = if (isEditingStep1) JudicialGold else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (isEditingStep1) "ንባብ" else "አስተካክል",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isEditingStep1) JudicialGold else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                val step1TextToShow = if (generationStatus is GenerationStatus.RunningStep1) {
-                    generationStatus.liveText
-                } else {
-                    state.step1Extraction
-                }
-
-                if (isEditingStep1 && generationStatus !is GenerationStatus.RunningStep1) {
-                    OutlinedTextField(
-                        value = state.step1Extraction,
-                        onValueChange = onStep1ExtractionChange,
-                        label = { Text("ጭብጦችንና ማጠቃለያውን እዚህ ማስተካከል ይችላሉ") },
-                        minLines = 6,
-                        maxLines = 16,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = EmeraldTeal,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("step1_extraction_editor")
-                    )
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ChamberInputBg,
-                        border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (step1TextToShow.isBlank()) {
-                            Text(
-                                text = "ከቀረቡት ሰነዶች ፍሬ ነገርና ጭብጦች እየተነበቡ ነው...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        } else {
-                            SelectionContainer {
-                                Text(
-                                    text = step1TextToShow,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = NotoSerifEthiopicFamily
-                                    ),
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(14.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (state.step1Extraction.isNotBlank() && generationStatus !is GenerationStatus.RunningStep1) {
-                    Button(
-                        onClick = {
-                            isEditingStep1 = false
-                            onStartDraftingClick()
-                        },
-                        enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = JudicialGold,
-                            contentColor = ChamberMidnight,
-                            disabledContainerColor = JudicialGold.copy(alpha = 0.55f),
-                            disabledContentColor = ChamberMidnight
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("start_drafting_step2_button")
-                    ) {
-                        if (generationStatus is GenerationStatus.RunningStep2) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.5.dp,
-                                color = ChamberMidnight
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "ደረጃ 2/2፡ ውሳኔ/ብይኑ እየተጻፈ ነው...",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Gavel,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "ውሳኔ ወይም ብይኑን ጀምር",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onDiscussWithCompanionClick,
-                        border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("discuss_step1_with_companion_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Forum,
-                            contentDescription = null,
-                            tint = DefendantBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "በዚህ ጭብጥ ከወዳጄ Gemini ጋር ተወያይ",
-                            color = DefendantBlue,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-
-                    AnimatedVisibility(visible = showStep1VoiceReader || isStep1VoiceActive) {
-                        RedatDagnaVoicePanel(
-                            sourceId = step1VoiceSourceId,
-                            text = state.step1Extraction,
-                            voiceStatus = voiceStatus,
-                            queueState = voiceQueueState,
-                            errorMessage = voiceEngineError,
-                            onPlayFromChunk = { chunkIdx ->
-                                onStartVoiceReader(
-                                    state.step1Extraction,
-                                    step1VoiceSourceId,
-                                    "1. የክርክሩ ጭብጥና ማጠቃለያ (Charon)",
-                                    chunkIdx
-                                )
-                            },
-                            onPause = onPauseVoiceReader,
-                            onResume = onResumeVoiceReader,
-                            onPrevious = onPreviousVoiceChunk,
-                            onNext = onNextVoiceChunk,
-                            onStop = onStopVoiceReader,
-                            title = "የክርክሩ ማጠቃለያ አንባቢ (Charon)",
-                            testTagPrefix = "step1_voice_panel"
-                        )
-                    }
-                }
-            }
-        }
-    }
 
     // Draft Output Card (የተዘጋጀ ውሳኔ / ብይን ረቂቅ)
     Surface(
@@ -1797,7 +1578,7 @@ private fun WorkspaceOutputColumn(
                 }
             }
 
-            val displayText = if (generationStatus is GenerationStatus.RunningStep2 && generationStatus.liveText.isNotBlank()) {
+            val displayText = if (generationStatus is GenerationStatus.Generating && generationStatus.liveText.isNotBlank()) {
                 generationStatus.liveText
             } else {
                 state.draftText
@@ -1811,11 +1592,7 @@ private fun WorkspaceOutputColumn(
             ) {
                 if (displayText.isBlank()) {
                     Text(
-                        text = if (state.step1Extraction.isBlank()) {
-                            "የከሳሽና የተከሳሽ ፎቶዎችን ከመረጡ በኋላ መጀመሪያ «1. የክርክሩን ጭብጥና ማጠቃለያ አውጣ» ይጫኑ። ከዚያም ጭብጡን መርምረው ሲፈቅዱ («ውሳኔ ወይም ብይኑን ጀምር») ረቂቁ ይዘጋጃል።"
-                        } else {
-                            "ከላይ የቀረበውን የክርክሩን ጭብጥና ማጠቃለያ ከመረመሩ በኋላ «ውሳኔ ወይም ብይኑን ጀምር» የሚለውን ቁልፍ ሲጫኑ ጥልቅ የውሳኔ/ብይን ረቂቅ እዚህ ይቀርባል።"
-                        },
+                        text = "የከሳሽና የተከሳሽ ፎቶዎችን (ወይም ሰነዶችን) ከመረጡ በኋላ «ውሳኔ ወይም ብይን በቀጥታ አዘጋጅ» የሚለውን ቁልፍ ይጫኑ። መተግበሪያው ከፎቶዎቹ በመነሳት የከሳሽን ክስና የተከሳሽን መከራከሪያ በአጭሩ ጽፎ፣ መያዝ ያለበትን ጭብጥ በራሱ ይዞ እና ከመማሪያ መዝገቦች ትምህርት በመውሰድ ጥልቅ የሕግ ትንታኔና ሙሉ ውሳኔ/ብይን በቀጥታ እዚህ ያቀርባል።",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(18.dp)
@@ -1908,6 +1685,22 @@ private fun WorkspaceOutputColumn(
                         Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("ወደ PDF ቀይር")
+                    }
+
+                    OutlinedButton(
+                        onClick = onDiscussWithCompanionClick,
+                        border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("discuss_draft_with_companion_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Forum,
+                            contentDescription = null,
+                            tint = DefendantBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("ከወዳጄ Gemini ጋር ተወያይ", color = DefendantBlue)
                     }
                 }
 
