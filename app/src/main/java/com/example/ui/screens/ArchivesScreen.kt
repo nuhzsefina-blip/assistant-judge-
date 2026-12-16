@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -157,11 +160,11 @@ fun ArchivesScreen(
             if (semanticSearchActive) {
                 matchesFilter && semanticMatches.containsKey(item.id)
             } else {
-                val q = searchQuery.trim().lowercase()
+                val q = searchQuery.trim()
                 val matchesQuery = q.isBlank() ||
-                    item.fileNumber.lowercase().contains(q) ||
-                    item.judgesText.lowercase().contains(q) ||
-                    item.draftText.lowercase().contains(q)
+                    item.fileNumber.contains(q, ignoreCase = true) ||
+                    item.judgesText.contains(q, ignoreCase = true) ||
+                    item.draftText.contains(q, ignoreCase = true)
                 matchesFilter && matchesQuery
             }
         }
@@ -816,121 +819,133 @@ private fun ArchivesListPane(
             }
         }
     } else {
-        filteredCases.forEach { item ->
-            val type = CaseType.fromName(item.caseType)
-            val isSelected = item.id == selectedCaseId
-            val match = if (semanticSearchActive) semanticMatches[item.id] else null
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (isSelected) JudicialGoldTint else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = if (isSelected) 1.5.dp else 1.dp,
-                    color = when {
-                        isSelected -> JudicialGold
-                        match != null -> DefendantBlue
-                        else -> MaterialTheme.colorScheme.outline
-                    }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelectCase(item) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 240.dp, max = 560.dp)
+                .testTag("archives_lazy_list"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(
+                items = filteredCases,
+                key = { it.id },
+                contentType = { "archive_card" }
+            ) { item ->
+                val type = CaseType.fromName(item.caseType)
+                val isSelected = item.id == selectedCaseId
+                val match = if (semanticSearchActive) semanticMatches[item.id] else null
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isSelected) JudicialGoldTint else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = when {
+                            isSelected -> JudicialGold
+                            match != null -> DefendantBlue
+                            else -> MaterialTheme.colorScheme.outline
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onSelectCase(item) }
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "የመ/ቁ ${item.fileNumber.ifBlank { "---" }} • ${type.amharicLabel}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = JudicialGold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (match != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = DefendantBlueTint,
+                                        border = BorderStroke(1.dp, DefendantBlue)
+                                    ) {
+                                        Text(
+                                            text = "${match.relevanceScore}% ተዛማጅ",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DefendantBlue,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             Text(
-                                text = "የመ/ቁ ${item.fileNumber.ifBlank { "---" }} • ${type.amharicLabel}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = JudicialGold,
+                                text = "${item.ethiopianDate} • ዳኞች: ${item.judgesText}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                overflow = TextOverflow.Ellipsis
                             )
+
                             if (match != null) {
+                                Text(
+                                    text = match.reasonAmharic,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                if (match.matchedConcepts.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        match.matchedConcepts.forEach { concept ->
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = EmeraldTealTint,
+                                                border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.45f))
+                                            ) {
+                                                Text(
+                                                    text = concept,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = EmeraldTeal,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (item.isStyleReference || item.grade == DraftGrade.EXCELLENT.name) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = DefendantBlueTint,
-                                    border = BorderStroke(1.dp, DefendantBlue)
+                                    color = EmeraldTealTint,
+                                    border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.5f))
                                 ) {
                                     Text(
-                                        text = "${match.relevanceScore}% ተዛማጅ",
+                                        text = "የአጻጻፍ ስልት ናሙና (Style Reference)",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = DefendantBlue,
+                                        color = EmeraldTeal,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
                         }
 
-                        Text(
-                            text = "${item.ethiopianDate} • ዳኞች: ${item.judgesText}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        if (match != null) {
-                            Text(
-                                text = match.reasonAmharic,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onBackground
+                        IconButton(onClick = { onDeleteCase(item.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "ሰርዝ",
+                                tint = CoralDanger
                             )
-                            if (match.matchedConcepts.isNotEmpty()) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    match.matchedConcepts.forEach { concept ->
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = EmeraldTealTint,
-                                            border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.45f))
-                                        ) {
-                                            Text(
-                                                text = concept,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = EmeraldTeal,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
-
-                        if (item.isStyleReference || item.grade == DraftGrade.EXCELLENT.name) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = EmeraldTealTint,
-                                border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.5f))
-                            ) {
-                                Text(
-                                    text = "የአጻጻፍ ስልት ናሙና (Style Reference)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldTeal,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(onClick = { onDeleteCase(item.id) }) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "ሰርዝ",
-                            tint = CoralDanger
-                        )
                     }
                 }
             }

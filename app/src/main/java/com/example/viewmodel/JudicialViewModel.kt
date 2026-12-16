@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -12,6 +13,7 @@ import com.example.ai.JudicialAiEngine
 import com.example.ai.JudicialPrompts
 import com.example.ai.LiveJudicialSessionController
 import com.example.ai.LiveSessionUiState
+import com.example.ai.MatchedArchivePrecedent
 import com.example.ai.NuhVoiceQueueState
 import com.example.ai.NuhVoiceStatus
 import com.example.ai.splitRedatDagnaChunks
@@ -49,6 +51,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -287,6 +290,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     private var activeGenerationJob: Job? = null
     private var activeCompanionJob: Job? = null
     private var persistWorkspaceJob: Job? = null
+    private var cloudSyncJob: Job? = null
     private var onCloudUpsert: ((CaseEntity) -> Unit)? = null
     private var onCloudDelete: ((String) -> Unit)? = null
 
@@ -302,11 +306,15 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             }
             _isArchiveUnlocked.value = !loadedSettings.archiveLockEnabled
             if (loadedSettings.companionChatJson.isNotBlank()) {
-                _companionMessages.value = JudicialRepository.decodeChatHistory(loadedSettings.companionChatJson)
+                _companionMessages.value = withContext(Dispatchers.Default) {
+                    JudicialRepository.decodeChatHistory(loadedSettings.companionChatJson)
+                }
             }
 
             if (loadedSettings.activeCaseId.isNotBlank()) {
-                val existing = repository.getCaseById(loadedSettings.activeCaseId)
+                val existing = withContext(Dispatchers.IO) {
+                    repository.getCaseById(loadedSettings.activeCaseId)
+                }
                 if (existing != null && !existing.isArchived) {
                     loadWorkspaceFromEntity(existing)
                 }
@@ -678,16 +686,83 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             val useCustomKey = currentSettings.useCustomApiKey
 
             try {
-                _generationStatus.value = GenerationStatus.Generating(
-                    progressLabel = "ከፎቶዎቹ ክስና መከራከሪያን ማጠቃለል፣ ጭብጥ መያዝ እና ከመማሪያ መዝገቦች በመማር የሕግ ትንታኔ እየተዘጋጀ ነው..."
-                )
+                lateinit var pBitmaps: List<Bitmap>
+                lateinit var dBitmaps: List<Bitmap>
+                lateinit var wBitmaps: List<Bitmap>
+                lateinit var allArchived: List<CaseEntity>
+                lateinit var styleRefs: List<CaseEntity>
 
-                val styleRefs = repository.getStyleReferencesFor(state.caseType)
-                val pBitmaps = ImageProcessor.loadBitmaps(state.plaintiffImagePaths)
-                val dBitmaps = ImageProcessor.loadBitmaps(state.defendantImagePaths)
-                val wBitmaps = ImageProcessor.loadBitmaps(state.witnessImagePaths)
+                coroutineScope {
+                    val pDef = async(Dispatchers.IO) { ImageProcessor.loadBitmaps(state.plaintiffImagePaths, 1280) }
+                    val dDef = async(Dispatchers.IO) { ImageProcessor.loadBitmaps(state.defendantImagePaths, 1280) }
+                    val wDef = async(Dispatchers.IO) { ImageProcessor.loadBitmaps(state.witnessImagePaths, 1280) }
+                    val archivedDef = async(Dispatchers.IO) { repository.getAllArchivedCasesWithDraftOnce() }
+                    val styleDef = async(Dispatchers.IO) { repository.getStyleReferencesFor(state.caseType) }
+                    pBitmaps = pDef.await()
+                    dBitmaps = dDef.await()
+                    wBitmaps = wDef.await()
+                    allArchived = archivedDef.await()
+                    styleRefs = styleDef.await()
+                }
+
+                var matchedPrecedentLabels: List<String> = emptyList()
 
                 val directDraft = try {
+                    val matchedPrecedents = if (allArchived.isNotEmpty()) {
+                        _generationStatus.value = GenerationStatus.Generating(
+                            progressLabel = "ከመዝገብ ቤት (${allArchived.size} መዝገቦች) ተመሳሳይ ጉዳይ እና የዳኛ ኑህ የአጻጻፍ ስልት ናሙናዎች እየተፈለጉ ነው..."
+                        )
+                        val docClues = (state.plaintiffDocs + state.defendantDocs + state.witnessDocs)
+                            .filter { !it.isPdf && it.extractedText.isNotBlank() }
+                            .joinToString(" ") { it.extractedText.take(1500) }
+                        val clueText = listOf(
+                            state.judgeDirection,
+                            state.plaintiffNotes,
+                            state.defendantNotes,
+                            state.witnessNotes,
+                            docClues
+                        ).joinToString(" ")
+
+                        val candidates = withContext(Dispatchers.Default) {
+                            repository.rankCandidatePrecedents(
+                                queryText = clueText,
+                                preferredCaseType = state.caseType,
+                                allArchived = allArchived,
+                                maxCandidates = 60
+                            )
+                        }
+                        aiEngine.findMatchingArchivePrecedents(
+                            caseType = state.caseType,
+                            fileNumber = state.fileNumber,
+                            plaintiffNotes = state.plaintiffNotes,
+                            defendantNotes = state.defendantNotes,
+                            witnessNotes = state.witnessNotes,
+                            judgeDirection = state.judgeDirection,
+                            plaintiffBitmaps = pBitmaps.take(2),
+                            defendantBitmaps = dBitmaps.take(2),
+                            witnessBitmaps = wBitmaps.take(1),
+                            plaintiffDocs = state.plaintiffDocs,
+                            defendantDocs = state.defendantDocs,
+                            witnessDocs = state.witnessDocs,
+                            candidates = candidates,
+                            customApiKey = customKey,
+                            useCustomKey = useCustomKey
+                        )
+                    } else {
+                        emptyList()
+                    }
+
+                    matchedPrecedentLabels = matchedPrecedents.map {
+                        "መ/ቁ " + it.case.fileNumber.ifBlank { "---" }
+                    }
+
+                    val activeDraftLabel = if (matchedPrecedentLabels.isNotEmpty()) {
+                        "ተመሳሳይ መዝገቦች (${matchedPrecedentLabels.joinToString("፣ ")}) ተገኝተዋል — በዳኛ ኑህ ስልትና የሕግ ትንታኔ ረቂቅ እየተዘጋጀ ነው..."
+                    } else {
+                        "በዳኛ ኑህ የአጻጻፍ ስልት ከፎቶዎቹ ጭብጥ ይዞ የሕግ ትንታኔና ውሳኔ/ብይን እየተዘጋጀ ነው..."
+                    }
+                    _generationStatus.value = GenerationStatus.Generating(progressLabel = activeDraftLabel)
+
                     aiEngine.runDirectJudgmentFromEvidence(
                         caseType = state.caseType,
                         fileNumber = state.fileNumber,
@@ -703,13 +778,14 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                         plaintiffDocs = state.plaintiffDocs,
                         defendantDocs = state.defendantDocs,
                         witnessDocs = state.witnessDocs,
+                        matchedPrecedents = matchedPrecedents,
                         styleReferences = styleRefs,
                         customApiKey = customKey,
                         useCustomKey = useCustomKey,
                         modelOption = modelOption,
                         onStreamProgress = { partial ->
                             _generationStatus.value = GenerationStatus.Generating(
-                                progressLabel = "ከፎቶዎቹ ጭብጥ ይዞ ጥልቅ የሕግ ትንታኔና ውሳኔ/ብይን እየተጻፈ ነው...",
+                                progressLabel = activeDraftLabel,
                                 liveText = partial
                             )
                             _workspace.update { it.copy(draftText = partial) }
@@ -733,7 +809,11 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
                 _generationStatus.value = GenerationStatus.Idle
-                _toastMessage.value = "ከፎቶዎቹና ከመማሪያ መዝገቦች በመነሳት ውሳኔ/ብይን በቀጥታ ተዘጋጅቷል።"
+                _toastMessage.value = if (matchedPrecedentLabels.isNotEmpty()) {
+                    "በዳኛ ኑህ ስልት እና ከተመሳሳይ መዝገቦች (${matchedPrecedentLabels.joinToString("፣ ")}) የሕግ ትንታኔ ተዘጋጅቷል።"
+                } else {
+                    "በዳኛ ኑህ የአጻጻፍ ስልት ከፎቶዎቹና ከስልት ናሙናዎች በቀጥታ ተዘጋጅቷል።"
+                }
                 JudicialNotificationHelper.notifyJudgmentReady(
                     context = appContext,
                     fileNumber = state.fileNumber,
@@ -752,6 +832,16 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             settingsRepository.setAttachCaseToCompanion(true)
             _activeTab.value = NavTab.COMPANION_CHAT
+            val state = _workspace.value
+            val totalPhotos = state.plaintiffImagePaths.size +
+                state.defendantImagePaths.size +
+                state.witnessImagePaths.size
+            val totalDocs = state.plaintiffDocs.size +
+                state.defendantDocs.size +
+                state.witnessDocs.size
+            if (totalPhotos > 0 || totalDocs > 0 || state.draftText.isNotBlank()) {
+                _toastMessage.value = "የመዝገብና ረቂቅ መረጃ ($totalPhotos ፎቶዎች፣ $totalDocs ሰነዶች) ከወዳጄ Gemini ጋር ተገናኝቷል።"
+            }
         }
     }
 
@@ -854,6 +944,12 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     judgeDirection = state.judgeDirection,
                     step1Extraction = state.step1Extraction,
                     draftExcerpt = state.draftText,
+                    plaintiffPhotoCount = state.plaintiffImagePaths.size,
+                    defendantPhotoCount = state.defendantImagePaths.size,
+                    witnessPhotoCount = state.witnessImagePaths.size,
+                    plaintiffDocNames = state.plaintiffDocs.map { it.fileName },
+                    defendantDocNames = state.defendantDocs.map { it.fileName },
+                    witnessDocNames = state.witnessDocs.map { it.fileName },
                     styleReferences = styleRefs
                 )
             } else {
@@ -978,21 +1074,80 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             val modelOption = AiModelOption.fromModelId(currentSettings.preferredModelId)
             val state = _workspace.value
 
+            var pBitmaps: List<Bitmap> = emptyList()
+            var dBitmaps: List<Bitmap> = emptyList()
+            var wBitmaps: List<Bitmap> = emptyList()
+
             try {
                 val activeContext = if (currentSettings.attachCaseToCompanion) {
-                    val styleRefs = repository.getStyleReferencesFor(state.caseType)
-                    JudicialPrompts.buildCompanionContextBlock(
-                        fileNumber = state.fileNumber,
-                        caseType = state.caseType,
-                        ethiopianDate = state.ethiopianDate,
-                        plaintiffNotes = state.plaintiffNotes,
-                        defendantNotes = state.defendantNotes,
-                        witnessNotes = state.witnessNotes,
-                        judgeDirection = state.judgeDirection,
-                        step1Extraction = state.step1Extraction,
-                        draftExcerpt = state.draftText,
-                        styleReferences = styleRefs
-                    )
+                    coroutineScope {
+                        val pDef = async(Dispatchers.IO) {
+                            ImageProcessor.loadBitmaps(state.plaintiffImagePaths.take(4), maxDimension = 896)
+                        }
+                        val dDef = async(Dispatchers.IO) {
+                            ImageProcessor.loadBitmaps(state.defendantImagePaths.take(4), maxDimension = 896)
+                        }
+                        val wDef = async(Dispatchers.IO) {
+                            ImageProcessor.loadBitmaps(state.witnessImagePaths.take(3), maxDimension = 896)
+                        }
+                        val styleDef = async(Dispatchers.IO) {
+                            repository.getStyleReferencesFor(state.caseType)
+                        }
+                        val archivedDef = async(Dispatchers.IO) {
+                            repository.getAllArchivedCasesWithDraftOnce()
+                        }
+
+                        pBitmaps = pDef.await()
+                        dBitmaps = dDef.await()
+                        wBitmaps = wDef.await()
+                        val styleRefs = styleDef.await()
+                        val allArchived = archivedDef.await()
+
+                        val matchedPrecedents = if (allArchived.isNotEmpty()) {
+                            val clueQuery = buildString {
+                                append(effectiveQuery).append(' ')
+                                append(state.judgeDirection).append(' ')
+                                append(state.plaintiffNotes).append(' ')
+                                append(state.defendantNotes)
+                            }
+                            withContext(Dispatchers.Default) {
+                                repository.rankCandidatePrecedents(
+                                    queryText = clueQuery,
+                                    preferredCaseType = state.caseType,
+                                    allArchived = allArchived,
+                                    maxCandidates = 2
+                                ).map { archived ->
+                                    MatchedArchivePrecedent(
+                                        case = archived,
+                                        relevanceScore = if (archived.caseType == state.caseType.name) 85 else 72,
+                                        reasonAmharic = "ከማህደር የተገኘ ተመሳሳይ ጉዳይ (${CaseType.fromName(archived.caseType).amharicLabel})"
+                                    )
+                                }
+                            }
+                        } else {
+                            emptyList()
+                        }
+
+                        JudicialPrompts.buildCompanionContextBlock(
+                            fileNumber = state.fileNumber,
+                            caseType = state.caseType,
+                            ethiopianDate = state.ethiopianDate,
+                            plaintiffNotes = state.plaintiffNotes,
+                            defendantNotes = state.defendantNotes,
+                            witnessNotes = state.witnessNotes,
+                            judgeDirection = state.judgeDirection,
+                            step1Extraction = state.step1Extraction,
+                            draftExcerpt = state.draftText,
+                            plaintiffPhotoCount = state.plaintiffImagePaths.size,
+                            defendantPhotoCount = state.defendantImagePaths.size,
+                            witnessPhotoCount = state.witnessImagePaths.size,
+                            plaintiffDocNames = state.plaintiffDocs.map { it.fileName },
+                            defendantDocNames = state.defendantDocs.map { it.fileName },
+                            witnessDocNames = state.witnessDocs.map { it.fileName },
+                            matchedPrecedents = matchedPrecedents,
+                            styleReferences = styleRefs
+                        )
+                    }
                 } else {
                     ""
                 }
@@ -1002,6 +1157,12 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     history = priorHistory,
                     activeCaseContext = activeContext,
                     attachedDocs = pendingDocs,
+                    workspacePlaintiffBitmaps = pBitmaps,
+                    workspaceDefendantBitmaps = dBitmaps,
+                    workspaceWitnessBitmaps = wBitmaps,
+                    workspacePlaintiffDocs = if (currentSettings.attachCaseToCompanion) state.plaintiffDocs else emptyList(),
+                    workspaceDefendantDocs = if (currentSettings.attachCaseToCompanion) state.defendantDocs else emptyList(),
+                    workspaceWitnessDocs = if (currentSettings.attachCaseToCompanion) state.witnessDocs else emptyList(),
                     enableGoogleSearch = currentSettings.googleSearchEnabled,
                     customApiKey = if (forceUseFirebase) "" else currentSettings.customApiKey,
                     useCustomKey = !forceUseFirebase && currentSettings.useCustomApiKey,
@@ -1039,6 +1200,9 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 Log.e(TAG, "Companion legal chat failed", e)
                 _companionError.value = aiEngine.toAmharicErrorMessage(e)
             } finally {
+                pBitmaps.forEach { it.recycle() }
+                dBitmaps.forEach { it.recycle() }
+                wBitmaps.forEach { it.recycle() }
                 _companionStreamingText.value = ""
                 _isCompanionThinking.value = false
             }
@@ -1840,7 +2004,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun applyInsightToJudgeDirection(insightText: String) {
-        val snippet = insightText.trim().take(800)
+        val snippet = insightText.trim().take(2200)
         if (snippet.isBlank()) return
         updateWorkspace(immediate = true) { current ->
             val combined = if (current.judgeDirection.isBlank()) {
@@ -1851,6 +2015,30 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             current.copy(judgeDirection = combined)
         }
         _toastMessage.value = "የውይይቱ ሀሳብ ወደ ዳኛው መመሪያ ተጨምሯል።"
+    }
+
+    fun applyCompanionInsightToDraft(insightText: String) {
+        val snippet = insightText.trim().take(2500)
+        if (snippet.isBlank()) return
+        stopVoicePlayback()
+        _activeTab.value = NavTab.WORKSPACE
+        val current = _workspace.value
+        if (current.draftText.isNotBlank()) {
+            sendRefinementMessage(
+                "ከወዳጄ Gemini ጋር በተደረገው የሕግ ውይይት የተገኘውን የሚከተለውን ሀሳብ፣ የሕግ ትንታኔና አንቀጽ በረቂቁ ላይ አዋህድና አሻሽል፡\n\n$snippet"
+            )
+            _toastMessage.value = "የውይይቱ ሀሳብ ወደ መዝገብና ረቂቅ ተልኮ ረቂቁ እየተሻሻለ ነው።"
+        } else {
+            updateWorkspace(immediate = true) { state ->
+                val combined = if (state.judgeDirection.isBlank()) {
+                    snippet
+                } else {
+                    "${state.judgeDirection.trim()}\n\n$snippet"
+                }
+                state.copy(judgeDirection = combined)
+            }
+            generateJudgmentDirectly()
+        }
     }
 
     fun sendRefinementMessage(userText: String) {
@@ -1871,12 +2059,14 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             _generationStatus.value = GenerationStatus.Refining("ረቂቁ በውይይቱ መሰረት እየተሻሻለ ነው...")
 
             try {
+                val styleRefs = repository.getStyleReferencesFor(state.caseType)
                 val revised = aiEngine.refineDraftWithChat(
                     caseType = state.caseType,
                     currentDraft = state.draftText,
                     step1Extraction = state.step1Extraction,
                     history = state.chatMessages,
                     userInstruction = trimmed,
+                    styleReferences = styleRefs,
                     customApiKey = currentSettings.customApiKey,
                     useCustomKey = currentSettings.useCustomApiKey,
                     modelOption = modelOption,
@@ -2444,12 +2634,24 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         persistWorkspaceJob?.cancel()
         persistWorkspaceJob = viewModelScope.launch {
             if (!immediate) {
-                delay(600L)
+                delay(750L)
             }
-            val saved = toEntity(state).copy(updatedAt = System.currentTimeMillis())
+            val saved = withContext(Dispatchers.Default) {
+                toEntity(state).copy(updatedAt = System.currentTimeMillis())
+            }
             repository.saveCase(saved)
-            onCloudUpsert?.invoke(saved)
             settingsRepository.setActiveCaseId(state.caseId)
+            scheduleCloudWorkspaceSync(saved, immediate = immediate)
+        }
+    }
+
+    private fun scheduleCloudWorkspaceSync(saved: CaseEntity, immediate: Boolean) {
+        cloudSyncJob?.cancel()
+        cloudSyncJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(2800L)
+            }
+            onCloudUpsert?.invoke(saved)
         }
     }
 
@@ -2508,6 +2710,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         clearVoicePrefetchCache()
         recordingTimerJob?.cancel()
         persistWorkspaceJob?.cancel()
+        cloudSyncJob?.cancel()
         liveController.releaseSynchronously()
         voiceRecorder.stopSilently()
         audioPlayback.stop()

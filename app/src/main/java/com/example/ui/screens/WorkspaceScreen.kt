@@ -959,7 +959,7 @@ private fun WorkspaceInputColumn(
 
     if (archiveCount > 0) {
         Text(
-            text = "📚 ከ $archiveCount የማህደር መማሪያ መዝገቦች ትምህርት በመውሰድ በቀጥታ ይሰራል",
+            text = "📚 ከ $archiveCount የመዝገብ ቤት መዝገቦች ተመሳሳይ ጉዳይ ፈልጎ በዳኛ ኑህ የአጻጻፍ ስልትና የሕግ ትንታኔ ብቻ ይሰራል",
             style = MaterialTheme.typography.bodySmall,
             color = EmeraldTeal,
             modifier = Modifier.padding(horizontal = 4.dp)

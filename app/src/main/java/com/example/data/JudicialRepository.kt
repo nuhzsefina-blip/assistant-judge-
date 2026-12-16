@@ -31,6 +31,64 @@ class JudicialRepository(private val caseDao: CaseDao) {
         return (primary + fallback).distinctBy { it.id }.take(5)
     }
 
+    suspend fun getAllArchivedCasesWithDraftOnce(): List<CaseEntity> =
+        caseDao.getAllArchivedCasesWithDraftOnce()
+
+    fun rankCandidatePrecedents(
+        queryText: String,
+        preferredCaseType: CaseType,
+        allArchived: List<CaseEntity>,
+        maxCandidates: Int = 60
+    ): List<CaseEntity> {
+        if (allArchived.isEmpty()) return emptyList()
+        if (allArchived.size <= maxCandidates) {
+            return allArchived.sortedWith(
+                compareByDescending<CaseEntity> { it.caseType == preferredCaseType.name }
+                    .thenByDescending { it.isStyleReference || it.grade == DraftGrade.EXCELLENT.name }
+                    .thenByDescending { it.updatedAt }
+            )
+        }
+
+        val tokens = queryText
+            .lowercase()
+            .split(Regex("""[\s,.;:!?()\[\]{}"'“”«»/\\|።፣፤፥፦\n\r\t]+"""))
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+            .take(50)
+
+        return allArchived.map { entity ->
+            var score = 0
+            if (entity.caseType == preferredCaseType.name) score += 14
+            if (entity.isStyleReference) score += 8
+            if (entity.grade == DraftGrade.EXCELLENT.name) score += 5
+
+            if (tokens.isNotEmpty()) {
+                val haystack = buildString {
+                    append(entity.fileNumber).append(' ')
+                    append(entity.judgeDirection).append(' ')
+                    append(entity.plaintiffLabel).append(' ')
+                    append(entity.defendantLabel).append(' ')
+                    append(entity.witnessNotes).append(' ')
+                    append(entity.step1ExtractionText).append(' ')
+                    append(entity.draftText.take(6500))
+                }.lowercase()
+                var hitCount = 0
+                for (tok in tokens) {
+                    if (tok in haystack) {
+                        hitCount++
+                        if (hitCount >= 12) break
+                    }
+                }
+                score += hitCount * 6
+            }
+            entity to score
+        }.sortedWith(
+            compareByDescending<Pair<CaseEntity, Int>> { it.second }
+                .thenByDescending { it.first.updatedAt }
+        ).take(maxCandidates).map { it.first }
+    }
+
     companion object {
         fun encodeStringList(items: List<String>): String {
             val array = JSONArray()

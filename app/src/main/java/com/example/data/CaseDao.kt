@@ -48,6 +48,9 @@ interface CaseDao {
     )
     suspend fun getFallbackArchiveReferences(caseType: String, limit: Int = 5): List<CaseEntity>
 
+    @Query("SELECT * FROM cases WHERE isArchived = 1 AND draftText != '' ORDER BY updatedAt DESC")
+    suspend fun getAllArchivedCasesWithDraftOnce(): List<CaseEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCase(entity: CaseEntity)
 

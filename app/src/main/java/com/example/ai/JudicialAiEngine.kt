@@ -52,9 +52,11 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "JudicialAiEngine"
-private const val PRIMARY_TIMEOUT_MS = 45_000L
-private const val FALLBACK_TIMEOUT_MS = 45_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val DRAFTING_TIMEOUT_MS = 95_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val MAX_SAME_MODEL_ATTEMPTS = 2
+private const val STREAM_UI_THROTTLE_MS = 85L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val IMMEDIATE_FAILOVER_HTTP_REGEX = Regex("\\b(?:400|403|404)\\b")
@@ -81,7 +83,7 @@ class JudicialAiEngine {
     private val okHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(45, TimeUnit.SECONDS)
             .build()
     }
@@ -166,8 +168,9 @@ class JudicialAiEngine {
 
     private fun candidateModelSequence(primaryOption: AiModelOption): List<AiModelOption> = buildList {
         add(primaryOption)
-        add(AiModelOption.HYDROGEN)
-        add(AiModelOption.FLASH_38)
+        if (primaryOption != AiModelOption.HYDROGEN) {
+            add(AiModelOption.HYDROGEN)
+        }
         add(AiModelOption.FLASH_LITE_35)
     }.distinct()
 
@@ -175,6 +178,7 @@ class JudicialAiEngine {
         primaryOption: AiModelOption,
         systemInstructionText: String = JudicialPrompts.SYSTEM_INSTRUCTION,
         tools: List<Tool>? = null,
+        timeoutMs: Long = PRIMARY_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T
     ): T {
         val candidates = candidateModelSequence(primaryOption)
@@ -185,7 +189,7 @@ class JudicialAiEngine {
             for (attempt in 0 until MAX_SAME_MODEL_ATTEMPTS) {
                 currentCoroutineContext().ensureActive()
                 try {
-                    return withTimeout(PRIMARY_TIMEOUT_MS) { block(model) }
+                    return withTimeout(timeoutMs) { block(model) }
                 } catch (e: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
                     lastError = e
@@ -199,7 +203,7 @@ class JudicialAiEngine {
                     val retrySame = isTransientRetryable(e) && attempt < MAX_SAME_MODEL_ATTEMPTS - 1
                     if (retrySame) {
                         Log.w(TAG, "Transient failure on ${candidate.modelId}, retrying shortly: ${e.message}")
-                        delay(900L * (attempt + 1))
+                        delay(550L * (attempt + 1))
                         continue
                     }
                     if (shouldAdvanceToNextModel(e)) {
@@ -218,7 +222,7 @@ class JudicialAiEngine {
             for (fallbackOption in plainFallbackOptions) {
                 try {
                     val plainModel = createFirebaseModel(fallbackOption, systemInstructionText, tools = null)
-                    return withTimeout(FALLBACK_TIMEOUT_MS) { block(plainModel) }
+                    return withTimeout(maxOf(FALLBACK_TIMEOUT_MS, timeoutMs)) { block(plainModel) }
                 } catch (e: CancellationException) {
                     if (e !is TimeoutCancellationException) throw e
                     lastError = e
@@ -272,6 +276,201 @@ class JudicialAiEngine {
         }
     }
 
+    suspend fun findMatchingArchivePrecedents(
+        caseType: CaseType,
+        fileNumber: String,
+        plaintiffNotes: String,
+        defendantNotes: String,
+        witnessNotes: String,
+        judgeDirection: String,
+        plaintiffBitmaps: List<Bitmap>,
+        defendantBitmaps: List<Bitmap>,
+        witnessBitmaps: List<Bitmap>,
+        plaintiffDocs: List<AttachedDocumentFile>,
+        defendantDocs: List<AttachedDocumentFile>,
+        witnessDocs: List<AttachedDocumentFile>,
+        candidates: List<CaseEntity>,
+        customApiKey: String = "",
+        useCustomKey: Boolean = false
+    ): List<MatchedArchivePrecedent> {
+        if (candidates.isEmpty()) return emptyList()
+        // Fast path: if only 1-3 archive candidates exist, include them directly without a blocking extra AI call.
+        if (candidates.size <= 3) {
+            return candidates.mapIndexed { idx, entity ->
+                MatchedArchivePrecedent(
+                    case = entity,
+                    relevanceScore = (86 - idx * 6).coerceAtLeast(65),
+                    reasonAmharic = "ከመዝገብ ቤት በተገኘ ቀጥተኛ ማዛመጃ የተመረጠ"
+                )
+            }
+        }
+
+        val allDocs = plaintiffDocs + defendantDocs + witnessDocs
+        val docsTextSnippet = buildString {
+            allDocs.filter { !it.isPdf && it.extractedText.isNotBlank() }
+                .take(3)
+                .forEach { d ->
+                    appendLine("[${d.fileName}]: ${d.extractedText.take(900)}")
+                }
+        }.trim()
+
+        val keyImages = buildList {
+            addAll(plaintiffBitmaps.take(2))
+            addAll(defendantBitmaps.take(1))
+            addAll(witnessBitmaps.take(1))
+        }
+        val keyPdfs = withContext(Dispatchers.IO) {
+            allDocs.filter { it.isPdf }.take(2).mapNotNull { doc ->
+                val f = File(doc.localCachePath)
+                if (f.exists()) f.readBytes() else null
+            }
+        }
+
+        val finderSchema = Schema.obj(
+            properties = mapOf(
+                "matches" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "caseId" to Schema.string(description = "Exact ID of matching archived case"),
+                            "relevanceScore" to Schema.integer(description = "Legal & factual similarity score 0-100"),
+                            "reasonAmharic" to Schema.string(description = "Short Amharic explanation of the shared legal issue/reasoning")
+                        )
+                    ),
+                    description = "Up to 3 closest matching archived precedents"
+                )
+            )
+        )
+
+        val prompt = JudicialPrompts.buildArchivePrecedentFinderPrompt(
+            caseType = caseType,
+            fileNumber = fileNumber,
+            plaintiffNotes = plaintiffNotes,
+            defendantNotes = defendantNotes,
+            witnessNotes = witnessNotes,
+            judgeDirection = judgeDirection,
+            docsTextSnippet = docsTextSnippet,
+            photoCount = plaintiffBitmaps.size + defendantBitmaps.size + witnessBitmaps.size,
+            candidates = candidates
+        )
+
+        var rawJson = ""
+        if (useCustomKey && customApiKey.isNotBlank()) {
+            try {
+                rawJson = callCustomRestGenerate(
+                    apiKey = customApiKey,
+                    modelId = AiModelOption.FLASH_LITE_35.modelId,
+                    promptText = "$prompt\n\nReturn ONLY valid JSON: {\"matches\":[{\"caseId\":\"...\",\"relevanceScore\":0-100,\"reasonAmharic\":\"...\"}]}",
+                    images = keyImages,
+                    inlinePdfs = keyPdfs,
+                    systemInstructionText = "You match current Ethiopian court cases against archived judgments to extract legal reasoning precedents. Return ONLY valid JSON."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNetworkOfflineError(e)) {
+                    Log.w(TAG, "Offline during precedent finder; using lexical fallback")
+                } else {
+                    Log.w(TAG, "Custom REST precedent finder failed, trying Firebase AI Logic: ${e.message}")
+                }
+            }
+        }
+
+        if (rawJson.isBlank()) {
+            val payload = content {
+                text(prompt)
+                keyImages.forEach { bmp -> image(bmp) }
+                keyPdfs.forEach { pdfBytes -> inlineData(pdfBytes, "application/pdf") }
+            }
+            val finderModels = listOf(
+                AiModelOption.FLASH_LITE_35.modelId to ThinkingLevel.MINIMAL
+            )
+            for ((modelName, level) in finderModels) {
+                try {
+                    val finderModel = Firebase.ai.generativeModel(
+                        modelName = modelName,
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                            responseSchema = finderSchema
+                            maxOutputTokens = 1024
+                            thinkingConfig = thinkingConfig {
+                                thinkingLevel = level
+                            }
+                        },
+                        systemInstruction = content {
+                            text("You match current Ethiopian court cases against archived judgments to extract legal reasoning precedents. Return ONLY valid JSON.")
+                        }
+                    )
+                    rawJson = withTimeout(12_000L) {
+                        val sb = StringBuilder()
+                        finderModel.generateContentStream(payload).collect { chunk ->
+                            sb.append(chunk.text.orEmpty())
+                        }
+                        sb.toString()
+                    }
+                    if (rawJson.isNotBlank()) break
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    Log.w(TAG, "Precedent finder timed out on $modelName")
+                } catch (e: Exception) {
+                    if (isNetworkOfflineError(e) || isAppCheckFailure(e)) break
+                    Log.w(TAG, "Precedent finder failed on $modelName: ${e.message}")
+                }
+            }
+        }
+
+        val byId = candidates.associateBy { it.id }
+        val aiMatches = if (rawJson.isNotBlank()) {
+            runCatching {
+                val root = JSONObject(stripMarkdownJsonFence(rawJson))
+                val arr = root.optJSONArray("matches") ?: JSONArray()
+                (0 until arr.length()).mapNotNull { idx ->
+                    val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val cid = obj.optString("caseId", "").trim()
+                    val entity = byId[cid] ?: return@mapNotNull null
+                    val score = obj.optInt("relevanceScore", 0).coerceIn(0, 100)
+                    if (score < 40) return@mapNotNull null
+                    MatchedArchivePrecedent(
+                        case = entity,
+                        relevanceScore = score,
+                        reasonAmharic = obj.optString("reasonAmharic", "").trim()
+                    )
+                }.distinctBy { it.case.id }
+                    .sortedByDescending { it.relevanceScore }
+                    .take(3)
+            }.getOrElse { emptyList() }
+        } else {
+            emptyList()
+        }
+
+        if (aiMatches.isNotEmpty()) return aiMatches
+
+        // Safe deterministic lexical fallback if AI finder returned nothing or was unavailable
+        val clueText = listOf(judgeDirection, plaintiffNotes, defendantNotes, witnessNotes, docsTextSnippet)
+            .joinToString(" ")
+        val clueTokens = clueText.lowercase()
+            .split(Regex("""[\s,.;:!?()\[\]{}"'“”«»/\\|።፣፤፥፦\n\r\t]+"""))
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+            .take(30)
+        if (clueTokens.isEmpty()) return emptyList()
+
+        return candidates.mapNotNull { entity ->
+            val haystack = "${entity.judgeDirection} ${entity.plaintiffLabel} ${entity.defendantLabel} ${entity.draftText.take(6000)}".lowercase()
+            val hits = clueTokens.count { it in haystack }
+            if (hits >= 2) {
+                val score = (45 + hits * 7).coerceAtMost(88)
+                MatchedArchivePrecedent(
+                    case = entity,
+                    relevanceScore = score,
+                    reasonAmharic = "በቁልፍ የሕግ ቃላትና ጭብጥ ($hits ተዛማጅ ነጥቦች) የተገኘ"
+                )
+            } else {
+                null
+            }
+        }.sortedByDescending { it.relevanceScore }.take(2)
+    }
+
     suspend fun runDirectJudgmentFromEvidence(
         caseType: CaseType,
         fileNumber: String,
@@ -287,6 +486,7 @@ class JudicialAiEngine {
         plaintiffDocs: List<AttachedDocumentFile> = emptyList(),
         defendantDocs: List<AttachedDocumentFile> = emptyList(),
         witnessDocs: List<AttachedDocumentFile> = emptyList(),
+        matchedPrecedents: List<MatchedArchivePrecedent> = emptyList(),
         styleReferences: List<CaseEntity> = emptyList(),
         customApiKey: String,
         useCustomKey: Boolean,
@@ -308,6 +508,7 @@ class JudicialAiEngine {
             plaintiffDocCount = plaintiffDocs.size,
             defendantDocCount = defendantDocs.size,
             witnessDocCount = witnessDocs.size,
+            matchedPrecedents = matchedPrecedents,
             styleReferences = styleReferences
         )
 
@@ -423,16 +624,26 @@ class JudicialAiEngine {
             }
         }
 
-        return executeFirebaseWithRetryAndFallback(modelOption) { model ->
+        return executeFirebaseWithRetryAndFallback(
+            primaryOption = modelOption,
+            timeoutMs = DRAFTING_TIMEOUT_MS
+        ) { model ->
             val sb = StringBuilder()
+            var lastEmitMs = 0L
             model.generateContentStream(multiModalContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     sb.append(delta)
-                    onStreamProgress(sb.toString())
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitMs >= STREAM_UI_THROTTLE_MS) {
+                        lastEmitMs = now
+                        onStreamProgress(sb.toString())
+                    }
                 }
             }
-            sb.toString().trim()
+            val finalText = sb.toString().trim()
+            if (finalText.isNotEmpty()) onStreamProgress(finalText)
+            finalText
         }
     }
 
@@ -442,6 +653,7 @@ class JudicialAiEngine {
         step1Extraction: String,
         history: List<RefinementMessage>,
         userInstruction: String,
+        styleReferences: List<CaseEntity> = emptyList(),
         customApiKey: String,
         useCustomKey: Boolean,
         modelOption: AiModelOption,
@@ -451,7 +663,8 @@ class JudicialAiEngine {
             caseType = caseType,
             currentDraft = currentDraft,
             step1Extraction = step1Extraction,
-            userInstruction = userInstruction
+            userInstruction = userInstruction,
+            styleReferences = styleReferences
         )
 
         if (useCustomKey && customApiKey.isNotBlank()) {
@@ -479,17 +692,27 @@ class JudicialAiEngine {
             }
         }
 
-        return executeFirebaseWithRetryAndFallback(modelOption) { model ->
+        return executeFirebaseWithRetryAndFallback(
+            primaryOption = modelOption,
+            timeoutMs = DRAFTING_TIMEOUT_MS
+        ) { model ->
             val chat = model.startChat(history = chatHistory)
             val sb = StringBuilder()
+            var lastEmitMs = 0L
             chat.sendMessageStream(prompt).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     sb.append(delta)
-                    onStreamProgress(sb.toString())
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitMs >= STREAM_UI_THROTTLE_MS) {
+                        lastEmitMs = now
+                        onStreamProgress(sb.toString())
+                    }
                 }
             }
-            sb.toString().trim()
+            val finalText = sb.toString().trim()
+            if (finalText.isNotEmpty()) onStreamProgress(finalText)
+            finalText
         }
     }
 
@@ -538,14 +761,26 @@ class JudicialAiEngine {
         history: List<RefinementMessage>,
         activeCaseContext: String,
         attachedDocs: List<AttachedDocumentFile> = emptyList(),
+        workspacePlaintiffBitmaps: List<Bitmap> = emptyList(),
+        workspaceDefendantBitmaps: List<Bitmap> = emptyList(),
+        workspaceWitnessBitmaps: List<Bitmap> = emptyList(),
+        workspacePlaintiffDocs: List<AttachedDocumentFile> = emptyList(),
+        workspaceDefendantDocs: List<AttachedDocumentFile> = emptyList(),
+        workspaceWitnessDocs: List<AttachedDocumentFile> = emptyList(),
         enableGoogleSearch: Boolean = false,
         customApiKey: String,
         useCustomKey: Boolean,
         modelOption: AiModelOption,
         onStreamProgress: (String) -> Unit
     ): CompanionChatReply {
+        val workspaceAllDocs = workspacePlaintiffDocs + workspaceDefendantDocs + workspaceWitnessDocs
+        val allPdfDocs = (attachedDocs + workspaceAllDocs)
+            .filter { it.isPdf }
+            .distinctBy { it.id }
+            .take(5)
+
         val inlinePdfs = withContext(Dispatchers.IO) {
-            attachedDocs.filter { it.isPdf }.mapNotNull { doc ->
+            allPdfDocs.mapNotNull { doc ->
                 val file = File(doc.localCachePath)
                 if (file.exists()) doc to file.readBytes() else null
             }
@@ -556,20 +791,43 @@ class JudicialAiEngine {
                 appendLine(activeCaseContext)
                 appendLine()
             }
-            val textDocs = attachedDocs.filter { !it.isPdf && it.extractedText.isNotBlank() }
-            if (textDocs.isNotEmpty()) {
-                appendLine("【የተያያዙ ሰነዶች ይዘት (Attached Documents)】")
-                textDocs.forEach { doc ->
-                    appendLine("--- ${doc.fileName} ---")
-                    appendLine(doc.extractedText.take(15_000))
-                    appendLine()
+            fun appendDocGroup(header: String, docs: List<AttachedDocumentFile>, maxPerDoc: Int) {
+                val textDocs = docs.filter { !it.isPdf && it.extractedText.isNotBlank() }
+                if (textDocs.isNotEmpty()) {
+                    appendLine(header)
+                    textDocs.forEach { doc ->
+                        appendLine("--- ${doc.fileName} ---")
+                        appendLine(doc.extractedText.take(maxPerDoc))
+                        appendLine()
+                    }
                 }
+            }
+            appendDocGroup("【ከWorkspace የተያያዙ የከሳሽ/ይግባኝ ባይ ሰነዶች (DOCX/TXT)】", workspacePlaintiffDocs, 9_000)
+            appendDocGroup("【ከWorkspace የተያያዙ የተከሳሽ/መልስ ሰጪ ሰነዶች (DOCX/TXT)】", workspaceDefendantDocs, 9_000)
+            appendDocGroup("【ከWorkspace የተያያዙ የምስክሮች ቃል / የችሎት ሰነዶች (DOCX/TXT)】", workspaceWitnessDocs, 9_000)
+            appendDocGroup("【በውይይቱ የተያያዙ ተጨማሪ ሰነዶች (Attached Documents)】", attachedDocs, 14_000)
+
+            val totalWorkspacePhotos = workspacePlaintiffBitmaps.size +
+                workspaceDefendantBitmaps.size +
+                workspaceWitnessBitmaps.size
+            if (totalWorkspacePhotos > 0) {
+                appendLine(
+                    "ማሳሰቢያ፡ ከWorkspace መዝገብ ውስጥ በድምሩ $totalWorkspacePhotos ፎቶዎች " +
+                        "(የከሳሽ=${workspacePlaintiffBitmaps.size}፣ የተከሳሽ=${workspaceDefendantBitmaps.size}፣ " +
+                        "የምስክር/ችሎት=${workspaceWitnessBitmaps.size}) ከዚህ መልእክት ጋር አብረው ቀርበዋል። ፎቶዎቹን አንብበህ መልስ ስጥ።"
+                )
+                appendLine()
             }
             appendLine("የዳኛ ኑህ መሀመድ መልእክት / ጥያቄ:")
             append(userMessage)
         }
 
         val recentHistory = history.takeLast(12)
+        val combinedRestImages = buildList {
+            addAll(workspacePlaintiffBitmaps)
+            addAll(workspaceDefendantBitmaps)
+            addAll(workspaceWitnessBitmaps)
+        }
 
         if (useCustomKey && customApiKey.isNotBlank()) {
             try {
@@ -577,7 +835,7 @@ class JudicialAiEngine {
                     apiKey = customApiKey,
                     modelId = modelOption.modelId,
                     promptText = promptWithContext,
-                    images = emptyList(),
+                    images = combinedRestImages,
                     inlinePdfs = inlinePdfs.map { it.second },
                     enableGoogleSearch = enableGoogleSearch,
                     systemInstructionText = JudicialPrompts.COMPANION_LEGAL_SYSTEM_INSTRUCTION,
@@ -600,6 +858,27 @@ class JudicialAiEngine {
         }
 
         val userTurnContent = content(role = "user") {
+            if (workspacePlaintiffBitmaps.isNotEmpty()) {
+                text("--- የWorkspace የከሳሽ / ይግባኝ ባይ ፎቶዎች (${workspacePlaintiffBitmaps.size}) ---")
+                workspacePlaintiffBitmaps.forEachIndexed { idx, bmp ->
+                    text("የከሳሽ ፎቶ ${idx + 1}:")
+                    image(bmp)
+                }
+            }
+            if (workspaceDefendantBitmaps.isNotEmpty()) {
+                text("--- የWorkspace የተከሳሽ / መልስ ሰጪ ፎቶዎች (${workspaceDefendantBitmaps.size}) ---")
+                workspaceDefendantBitmaps.forEachIndexed { idx, bmp ->
+                    text("የተከሳሽ ፎቶ ${idx + 1}:")
+                    image(bmp)
+                }
+            }
+            if (workspaceWitnessBitmaps.isNotEmpty()) {
+                text("--- የWorkspace የምስክሮች ቃል እና ከችሎት የቀረቡ ሰነዶች ፎቶዎች (${workspaceWitnessBitmaps.size}) ---")
+                workspaceWitnessBitmaps.forEachIndexed { idx, bmp ->
+                    text("የምስክር/ችሎት ፎቶ ${idx + 1}:")
+                    image(bmp)
+                }
+            }
             inlinePdfs.forEach { (doc, bytes) ->
                 text("የተያያዘ PDF ሰነድ (${doc.fileName}):")
                 inlineData(bytes, "application/pdf")
@@ -608,22 +887,33 @@ class JudicialAiEngine {
         }
 
         val tools = if (enableGoogleSearch) listOf(Tool.googleSearch()) else null
+        val companionTimeoutMs = if (combinedRestImages.isNotEmpty() || inlinePdfs.isNotEmpty()) {
+            DRAFTING_TIMEOUT_MS
+        } else {
+            PRIMARY_TIMEOUT_MS
+        }
 
         return executeFirebaseWithRetryAndFallback(
             primaryOption = modelOption,
             systemInstructionText = JudicialPrompts.COMPANION_LEGAL_SYSTEM_INSTRUCTION,
-            tools = tools
+            tools = tools,
+            timeoutMs = companionTimeoutMs
         ) { model ->
             val chat = model.startChat(history = chatHistory)
             val sb = StringBuilder()
             val sourcesMap = linkedMapOf<String, GroundedSource>()
             var searchHtml = ""
+            var lastEmitMs = 0L
 
             chat.sendMessageStream(userTurnContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     sb.append(delta)
-                    onStreamProgress(sb.toString())
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmitMs >= STREAM_UI_THROTTLE_MS) {
+                        lastEmitMs = now
+                        onStreamProgress(sb.toString())
+                    }
                 }
                 val grounding: GroundingMetadata? = chunk.candidates.firstOrNull()?.groundingMetadata
                 grounding?.groundingChunks?.forEach { gChunk ->
@@ -641,8 +931,10 @@ class JudicialAiEngine {
                     searchHtml = rendered
                 }
             }
+            val finalText = sb.toString().trim()
+            if (finalText.isNotEmpty()) onStreamProgress(finalText)
             CompanionChatReply(
-                text = sb.toString().trim(),
+                text = finalText,
                 sources = sourcesMap.values.toList(),
                 searchSuggestionHtml = searchHtml
             )

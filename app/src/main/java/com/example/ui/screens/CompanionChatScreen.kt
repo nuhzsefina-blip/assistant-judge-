@@ -40,7 +40,9 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
@@ -66,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -160,6 +163,8 @@ fun CompanionChatScreen(
     onStopLiveSession: () -> Unit,
     onClearChat: () -> Unit,
     onApplyInsightToDirection: (String) -> Unit,
+    onApplyToDraftOrGenerate: (String) -> Unit = {},
+    onOpenWorkspace: () -> Unit = {},
     onOpenLegalSearchModal: () -> Unit,
     onOpenDocViewer: (DocViewerPayload) -> Unit,
     onNotify: (String) -> Unit
@@ -228,9 +233,31 @@ fun CompanionChatScreen(
         }
     }
 
-    val headerGradient = Brush.horizontalGradient(
-        colors = listOf(DefendantBlue, EmeraldTeal, JudicialGold)
-    )
+    val totalWorkspacePhotos = remember(
+        activeCase.plaintiffImagePaths.size,
+        activeCase.defendantImagePaths.size,
+        activeCase.witnessImagePaths.size
+    ) {
+        activeCase.plaintiffImagePaths.size +
+            activeCase.defendantImagePaths.size +
+            activeCase.witnessImagePaths.size
+    }
+    val totalWorkspaceDocs = remember(
+        activeCase.plaintiffDocs.size,
+        activeCase.defendantDocs.size,
+        activeCase.witnessDocs.size
+    ) {
+        activeCase.plaintiffDocs.size +
+            activeCase.defendantDocs.size +
+            activeCase.witnessDocs.size
+    }
+    val hasWorkspaceDraft = activeCase.draftText.isNotBlank()
+
+    val headerGradient = remember {
+        Brush.horizontalGradient(
+            colors = listOf(DefendantBlue, EmeraldTeal, JudicialGold)
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -577,6 +604,131 @@ fun CompanionChatScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1A. Linked Workspace Photos / Docs / Draft Sync Bridge Card
+        if (attachActiveCase) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = EmeraldTealTint.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("companion_workspace_bridge_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "ከመዝገብና ረቂቅ ጋር የተናበበ መረጃ (${activeCase.caseType.shortLabel} • መ/ቁ ${activeCase.fileNumber.ifBlank { "---" }})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = EmeraldTeal
+                            )
+                            Text(
+                                text = if (totalWorkspacePhotos > 0 || totalWorkspaceDocs > 0) {
+                                    "Gemini በWorkspace የተጫኑ ፎቶዎችንና ሰነዶችን በቀጥታ ማንበብ ይችላል።"
+                                } else {
+                                    "በWorkspace የሚጫኑ ፎቶዎች፣ ሰነዶችና ረቂቆች በቀጥታ እዚህ ይገኛሉ።"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenWorkspace,
+                            border = BorderStroke(1.dp, JudicialGold.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("companion_open_workspace_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Gavel,
+                                contentDescription = "መዝገብና ረቂቅ ክፈት",
+                                tint = JudicialGold,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("ወደ መዝገብ ተመለስ", color = JudicialGold, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, JudicialGold.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Default.Image, contentDescription = null, tint = JudicialGold, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "ፎቶዎች: $totalWorkspacePhotos (ከሳሽ ${activeCase.plaintiffImagePaths.size} • ተከሳሽ ${activeCase.defendantImagePaths.size} • ምስክር ${activeCase.witnessImagePaths.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Default.Description, contentDescription = null, tint = DefendantBlue, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "ሰነዶች: $totalWorkspaceDocs • ረቂቅ: ${if (hasWorkspaceDraft) "አለ" else "ገና ነው"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    if (totalWorkspacePhotos > 0 || totalWorkspaceDocs > 0) {
+                        Button(
+                            onClick = {
+                                onSendMessage(
+                                    "በመዝገብና ረቂቅ Workspace ውስጥ የተጫኑትን $totalWorkspacePhotos ፎቶዎች እና $totalWorkspaceDocs ሰነዶች በዝርዝር አንብበህ የከሳሽን ክስ፣ የተከሳሽን መከራከሪያ፣ የምስክር/ችሎት ማስረጃ እና ዋና የሕግ ጭብጥ ተንትንልኝ።"
+                                )
+                            },
+                            enabled = !isThinking && !isRecordingAudio,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldTeal,
+                                contentColor = ChamberMidnight
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("companion_analyze_workspace_evidence_button")
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "የተያያዙትን የWorkspace ፎቶዎችና ሰነዶች አንብብና መርምር",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -953,6 +1105,7 @@ fun CompanionChatScreen(
                     }
                 } else {
                     messages.forEach { msg ->
+                        key(msg.timestamp, msg.role) {
                         val isUser = msg.role == "user"
                         val isThisMsgSpeaking = speakingMsgTimestamp == msg.timestamp &&
                             (isSynthesizingSpeech || isPlayingSpeech || voiceStatus == NuhVoiceStatus.PAUSED)
@@ -1105,26 +1258,57 @@ fun CompanionChatScreen(
 
                                 if (!isUser) {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                                    OutlinedButton(
-                                        onClick = { onApplyInsightToDirection(msg.content) },
-                                        border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.5f)),
-                                        shape = RoundedCornerShape(10.dp)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.NoteAdd,
-                                            contentDescription = null,
-                                            tint = EmeraldTeal,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "ይህን ሀሳብ ወደ ዳኛው መመሪያ ጨምር",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = EmeraldTeal
-                                        )
+                                        OutlinedButton(
+                                            onClick = { onApplyInsightToDirection(msg.content) },
+                                            border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.5f)),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.NoteAdd,
+                                                contentDescription = null,
+                                                tint = EmeraldTeal,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "ወደ ዳኛው መመሪያ ጨምር",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = EmeraldTeal
+                                            )
+                                        }
+
+                                        Button(
+                                            onClick = { onApplyToDraftOrGenerate(msg.content) },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = JudicialGoldTint,
+                                                contentColor = JudicialGold
+                                            ),
+                                            border = BorderStroke(1.dp, JudicialGold.copy(alpha = 0.65f)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.testTag("companion_apply_to_draft_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Gavel,
+                                                contentDescription = null,
+                                                tint = JudicialGold,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (hasWorkspaceDraft) "በረቂቁ ላይ አዋህድ" else "በዚህ መሰረት ረቂቅ ስራ",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = JudicialGold,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

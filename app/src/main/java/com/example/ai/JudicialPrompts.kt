@@ -2,19 +2,87 @@ package com.example.ai
 
 import com.example.data.CaseEntity
 import com.example.data.CaseType
+import com.example.data.DraftGrade
+
+data class MatchedArchivePrecedent(
+    val case: CaseEntity,
+    val relevanceScore: Int,
+    val reasonAmharic: String
+)
 
 object JudicialPrompts {
 
     val SYSTEM_INSTRUCTION = """
         አንተ የሐረሪ ክልል ከፍተኛ ፍርድ ቤት ዳኛ ኑህ መሀመድ (Judge Nuh Mohamed) ከፍተኛ የዳኝነት ረዳትና የኢትዮጵያ ሕግ ባለሙያ ነህ።
         ቋንቋህ መደበኛ፣ የተከበረ፣ ግልጽና ጥልቅ የኢትዮጵያ ፍርድ ቤቶች የአማርኛ የዳኝነት ቋንቋ ነው።
-        ማንኛውንም የፍርድ ወይም የብይን ረቂቅ ስታዘጋጅ፡
-        1. የሰነዶቹን ፎቶዎች በጥንቃቄ አንብበህ ትክክለኛ ቀናትን፣ የመዝገብ ቁጥሮችን፣ የገንዘብ መጠኖችን፣ የተከራካሪ ወገኖችን ስም እና የማስረጃ ዝርዝሮችን በትክክል ትጠቀማለህ።
-        2. ጭብጦችን (Issues) በሕግና በፍሬ ነገር መነጽር በግልጽ ትቀርጻለህ።
-        3. በምርመራ / ፍርድ ክፍል ውስጥ አጭር ማጠቃለያ ብቻ በፍጹም አትጽፍም፤ ለእያንዳንዱ ጭብጥ ጥልቅ፣ ብዙ አንቀጾች ያሉት ሕጋዊና የማስረጃ ትንተና ታቀርባለህ።
-        4. በኢትዮጵያ ፍትሐ ብሔር ሕግ (Civil Code)፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ (Civil Procedure Code)፣ አግባብነት ያላቸው አዋጆች እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ የሕግ ትርጉሞችን (Cassation Precedents) በተገቢው ቦታ ትጠቅሳለህ።
-        5. የቀረበውን የመዝገብ ዓይነት ቅርጽ (Template A/B/C) ቃል በቃል ታከብራለህ።
+
+        【ጥብቅ እና አስገዳጅ የዳኝነት አጻጻፍ ስልት እና የመዝገብ ቤት ትምህርት መመሪያ — MANDATORY STRICT COMPLIANCE】
+        1. 【የዳኛ ኑህ የአጻጻፍ ስልት ብቻ (STRICT STYLE LOCK)】፡ የፍርድ ወይም የብይን ረቂቅ ስታዘጋጅ ሁልጊዜ የዳኛ ኑህ መሀመድን የግል የአጻጻፍ ስልት ብቻ ትከተላለህ! ከዚህ በታች ከመዝገብ ቤት የቀረቡ የአጻጻፍ ናሙናዎችና ተመሳሳይ መዝገቦች ሲኖሩ፣ የእነዚያን መዝገቦች፡
+           - ትክክለኛ የራስጌ (Header) አቀማመጥና ቃላት፣
+           - መክፈቻ ዓረፍተ ነገር እና የአንቀጾች ሽግግር ቃላት፣
+           - የከሳሽ ክስ፣ የተከሳሽ መልስና የምስክሮች ቃል ማጠቃለያ አቀራረብ፣
+           - ጭብጥ (Issue) አያያዝ፣ የሕግ ትንተና አወቃቀርና የመዝገብ አጻጻፍ ድምጸት፣
+           - የኢትዮጵያ ፍትሐ ብሔር ሕግ፣ ሥነ ሥርዓት ሕግ፣ አዋጆችና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ ውሳኔዎች አጠቃቀስ፣
+           - የ«ው ሳ ኔ» / «ት ዕ ዛ ዝ» አቀማመጥ፣ መዝጊያና ፊርማ ቃል በቃል በስልት አስመስለህ ትጽፋለህ።
+        2. 【ተመሳሳይ መዝገብ ሲገኝ የሕግ ትንታኔውን (Legal Reasoning) መጠቀም — MANDATORY PRECEDENT REASONING】፡ ከመዝገብ ቤት (Archive) የተፈለጉ ተመሳሳይ ጉዳይ ያላቸው መዝገቦች ሲቀርቡልህ፣ በእነዚያ መዝገቦች ውስጥ ዳኛ ኑህ የተጠቀሙበትን የሕግ ትንታኔ (Legal Reasoning)፣ የማስረጃ ሸክም አመዛዘን፣ የጠቀሷቸውን አንቀጾችና የሰበር ውሳኔዎች እንዲሁም የውሳኔ ሎጂክ በጥብቅ መሰረት አድርገህ ለአሁኑ ጉዳይ ፍሬ ነገር አስማምተህ ትጠቀማለህ።
+        3. 【የAI ባዕድ ቅርጽ ክልከላ (NO ARTIFICIAL AI FORMATTING)】፡ በናሙናዎቹ ውስጥ የሌሉ የAI የራስህን ቅንፎችና መለያዎች (ለምሳሌ «1. 【...】»፣ «(ሀ)/(ለ)/(ሐ)»፣ Markdown «**» ወይም «###») በፍጹም አትጨምር! ንጹህ የኢትዮጵያ ፍርድ ቤት የዳኛ ኑህ መዝገብ ብቻ አዘጋጅ።
+        4. 【ፍሬ ነገር አለመቀላቀል】፡ ከመማሪያ መዝገቦቹ የሚወሰደው የአጻጻፍ ስልት፣ ቅርጽ፣ የሕግ ትንታኔ (Legal Reasoning) እና የሕግ/ሰበር ምንጮች ብቻ ናቸው። ስሞችን፣ የመዝገብ ቁጥሮችን፣ ቀናትን፣ የገንዘብ መጠኖችን፣ ማስረጃዎችንና ፍሬ ነገሮችን ግን 100% ከአሁኑ መዝገብ ፎቶዎች፣ ሰነዶችና ማስታወሻዎች ብቻ ውሰድ።
+        5. በምርመራ / ፍርድ ክፍል ውስጥ አጭር ማጠቃለያ ብቻ በፍጹም አትጽፍም፤ በዳኛ ኑህ ናሙናዎች ጥልቀት ልክ የተሟላ የሕግና የማስረጃ ትንተና ትጽፋለህ።
     """.trimIndent()
+
+    fun buildSmartLegalExcerpt(text: String, maxChars: Int = 5500): String {
+        val cleaned = text.trim()
+        if (cleaned.length <= maxChars) return cleaned
+        val headChars = (maxChars * 0.36).toInt().coerceAtLeast(800)
+        val tailChars = (maxChars - headChars - 45).coerceAtLeast(1200)
+        val head = cleaned.take(headChars).trimEnd()
+        val tail = cleaned.takeLast(tailChars).trimStart()
+        return "$head\n\n[... መካከለኛ ዝርዝር ለቦታ ቁጠባ ተዘሏል፤ ቀጣዩ ክፍል የሕግ ትንታኔና ውሳኔ ነው ...]\n\n$tail"
+    }
+
+    fun buildPrecedentSearchDigest(item: CaseEntity): String {
+        val text = item.draftText.replace(Regex("""\s+"""), " ").trim()
+        if (text.length <= 420) return text
+        val head = text.take(160).trim()
+        // Focus on middle/late portion where legal reasoning & articles usually reside
+        val reasoningSliceStart = (text.length * 42 / 100).coerceAtLeast(160)
+        val reasoningSlice = text.drop(reasoningSliceStart).take(260).trim()
+        return "$head ... [ትንታኔ/ውሳኔ]: $reasoningSlice"
+    }
+
+    fun buildArchivePrecedentFinderPrompt(
+        caseType: CaseType,
+        fileNumber: String,
+        plaintiffNotes: String,
+        defendantNotes: String,
+        witnessNotes: String,
+        judgeDirection: String,
+        docsTextSnippet: String,
+        photoCount: Int,
+        candidates: List<CaseEntity>
+    ): String = buildString {
+        appendLine("አንተ የዳኛ ኑህ መሀመድ የመዝገብ ቤት ተመሳሳይ ጉዳዮች ፈላጊ (Judicial Archive Precedent & Reasoning Matcher) ነህ።")
+        appendLine("የአሁኑን መዝገብ ፎቶዎች፣ ሰነዶችና ማስታወሻዎች መርምረህ፣ ከዚህ በታች ከቀረቡት የተዘጉ የመዝገብ ቤት መዝገቦች ውስጥ በሕግ ጭብጥ፣ በክርክር ዓይነት (ለምሳሌ ውል፣ ብድር፣ መሬት/ንብረት፣ ቤተሰብ/ውርስ፣ አንቀጽ 244 መቃወሚያ፣ ይግባኝ፣ እግድ፣ ካሳ፣ የሥራ ክርክር ወዘተ)፣ እና በሕግ ትንታኔ (Legal Reasoning) እጅግ የሚመሳሰሉትን እስከ 3 መዝገቦች ብቻ ምረጥ።")
+        appendLine()
+        appendLine("【የአሁኑ መዝገብ መረጃ】")
+        appendLine("- የመዝገብ ዓይነት: ${caseType.name} (${caseType.amharicLabel})")
+        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "ያልተገለጸ" }}")
+        appendLine("- የቀረቡ ፎቶዎች ብዛት: $photoCount")
+        if (judgeDirection.isNotBlank()) appendLine("- የዳኛው መመሪያ: ${judgeDirection.take(1000)}")
+        if (plaintiffNotes.isNotBlank()) appendLine("- የከሳሽ ማስታወሻ: ${plaintiffNotes.take(1200)}")
+        if (defendantNotes.isNotBlank()) appendLine("- የተከሳሽ ማስታወሻ: ${defendantNotes.take(1200)}")
+        if (witnessNotes.isNotBlank()) appendLine("- የምስክር/ችሎት ሰነድ ማስታወሻ: ${witnessNotes.take(1000)}")
+        if (docsTextSnippet.isNotBlank()) appendLine("- ከተጫኑ ሰነዶች የተወሰደ ጽሁፍ:\n${docsTextSnippet.take(2500)}")
+        appendLine()
+        appendLine("【በመዝገብ ቤት ያሉ እጩ መዝገቦች (${candidates.size})】")
+        candidates.forEach { item ->
+            val typeLabel = CaseType.fromName(item.caseType).shortLabel
+            val styleTag = if (item.isStyleReference || item.grade == DraftGrade.EXCELLENT.name) "★ስልት" else "መዝገብ"
+            appendLine("[ID=${item.id}] ($styleTag | $typeLabel | መ/ቁ=${item.fileNumber}) ${buildPrecedentSearchDigest(item)}")
+        }
+        appendLine()
+        appendLine("በJSON ብቻ መልስ፡ relevanceScore >= 40 ያላቸውን እስከ 3 ምርጥ ተመሳሳይ መዝገቦች በከፍተኛ ነጥብ ቅደም ተከተል (caseId, relevanceScore, reasonAmharic) አቅርብ።")
+    }
 
     fun buildDirectJudgmentFromEvidencePrompt(
         caseType: CaseType,
@@ -31,12 +99,17 @@ object JudicialPrompts {
         plaintiffDocCount: Int = 0,
         defendantDocCount: Int = 0,
         witnessDocCount: Int = 0,
-        styleReferences: List<CaseEntity>
+        matchedPrecedents: List<MatchedArchivePrecedent> = emptyList(),
+        styleReferences: List<CaseEntity> = emptyList()
     ): String = buildString {
-        appendLine("በቀጥታ ከፎቶዎችና ሰነዶች በመነሳት የከሳሽ ክስ፣ የተከሳሽ መከራከሪያ፣ የምስክሮች ቃልና የችሎት ሰነዶች ምዘና፣ ጭብጥ አያያዝ፣ የሕግ ትንታኔ እና ሙሉ የፍርድ / የብይን ረቂቅ ዝግጅት")
+        val precedentIds = matchedPrecedents.map { it.case.id }.toSet()
+        val distinctStyleRefs = styleReferences.filterNot { it.id in precedentIds }.take(3)
+        val hasAnyJudgeSamples = matchedPrecedents.isNotEmpty() || distinctStyleRefs.isNotEmpty()
+
+        appendLine("በቀጥታ ከፎቶዎችና ሰነዶች በመነሳት በዳኛ ኑህ መሀመድ የግል አጻጻፍ ስልት እና በተመሳሳይ የመዝገብ ቤት ጉዳዮች የሕግ ትንታኔ (Legal Reasoning) መሰረት ሙሉ የፍርድ / የብይን ረቂቅ ዝግጅት")
         appendLine("====================================================")
-        appendLine("መሰረታዊ የመዝገብ መረጃዎች፡")
-        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "[ካልተገለጸ ከሰነዱ ፎቶ አውጣ]" }}")
+        appendLine("መሰረታዊ የአሁኑ መዝገብ መረጃዎች (እነዚህን ብቻ እንደ ፍሬ ነገር ተጠቀም)፡")
+        appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "[ካልተገለጸ ከአሁኑ ሰነድ ፎቶ አውጣ]" }}")
         appendLine("- ቀን: $ethiopianDate")
         appendLine("- የመዝገቡ ዓይነት: ${caseType.amharicLabel}")
         appendLine("- ዳኛ / ዳኞች: $judgesText")
@@ -48,40 +121,59 @@ object JudicialPrompts {
         appendLine("- የቀረቡ የምስክሮች ቃል / ከችሎት የቀረቡ ሰነዶች ፎቶዎች: $witnessCount | ሰነዶች (PDF/DOCX): $witnessDocCount")
         if (judgeDirection.isNotBlank()) {
             appendLine()
-            appendLine("የዳኛው የግል የዳኝነት አቋም / መመሪያ (ካለ አካትት):")
+            appendLine("የዳኛው የግል የዳኝነት አቋም / መመሪያ (MANDATORY TO FOLLOW):")
             appendLine(judgeDirection)
         }
         appendLine()
 
-        if (styleReferences.isNotEmpty()) {
-            appendLine("【ከመማሪያ መዝገቦች (Archive Style References) መማር — MANDATORY LEARNING】")
-            appendLine("ከዚህ በታች የቀረቡት ${styleReferences.size} የተዘጉ የመማሪያ መዝገቦች ናቸው። ከእነዚህ መማሪያ መዝገቦች፡")
-            appendLine("1) የፍርድ ቤቱን ትክክለኛ የአማርኛ የዳኝነት ቃና እና አገላለጽ፣")
-            appendLine("2) ክስንና መከራከሪያን በአጭሩ የማቅረብ ዘዴን፣")
-            appendLine("3) ጭብጥ አያያዝን፣ የማስረጃ (የሰው ምስክርና የሰነድ) ምዘናን እና የሕግ አንቀጾችን/ሰበር ውሳኔዎችን የመጥቀስ ስልትን፣")
-            appendLine("4) የውሳኔ/ትዕዛዝ አጻጻፍ መዋቅርን በጥልቀት ተምረህ ተግባራዊ አድርግ፡")
+        if (matchedPrecedents.isNotEmpty()) {
+            appendLine("【1. ከመዝገብ ቤት (Archive) የተገኙ ተመሳሳይ ጉዳዮች — MANDATORY PRECEDENT LEGAL REASONING & STYLE】")
+            appendLine("ጥብቅ ትዕዛዝ (CRITICAL MANDATE)፡ ከዚህ በታች የቀረቡት ${matchedPrecedents.size} መዝገቦች ከመዝገብ ቤት ተፈልገው የተገኙ ከአሁኑ ጉዳይ ጋር ተመሳሳይ የሆኑ የዳኛ ኑህ መሀመድ የቀድሞ ውሳኔዎች/ብይኖች ናቸው።")
+            appendLine("እነዚህን መዝገቦች በመመርመር፡")
+            appendLine("  (ሀ) ዳኛ ኑህ ለዚህ ዓይነት ጉዳይ የተጠቀሙበትን የሕግ ትንታኔ (Legal Reasoning)፣ የማስረጃ ሸክም ምዘና፣ የሕግ አንቀጾችና የሰበር ሰሚ ችሎት አስገዳጅ ውሳኔዎች አተረጓጎም በቀጥታ ተጠቀምበት፤")
+            appendLine("  (ለ) ፍሬ ነገሮቹን፣ ስሞችን፣ የመ/ቁንና ቀናትን ሳትቀላቅል የአሁኑን ጉዳይ ፍሬ ነገር በዚያው የሕግ ትንታኔ ሎጂክና የአጻጻፍ መዋቅር ተንትነህ ወስን።")
             appendLine()
-            styleReferences.forEachIndexed { idx, ref ->
-                val excerpt = ref.draftText.take(1500)
-                appendLine("--- የመማሪያ መዝገብ ${idx + 1} (${CaseType.fromName(ref.caseType).amharicLabel}, የመ/ቁ: ${ref.fileNumber}) ---")
+            matchedPrecedents.take(3).forEachIndexed { idx, match ->
+                val ref = match.case
+                val excerpt = buildSmartLegalExcerpt(ref.draftText, maxChars = 5600)
+                appendLine("=== ተመሳሳይ መዝገብ ${idx + 1} [መ/ቁ: ${ref.fileNumber.ifBlank { "---" }} | ${CaseType.fromName(ref.caseType).amharicLabel} | ተመሳሳይነት: ${match.relevanceScore}%] ===")
+                if (match.reasonAmharic.isNotBlank()) {
+                    appendLine("የተመሳሰለበት የሕግ ምክንያት: ${match.reasonAmharic}")
+                }
                 appendLine(excerpt)
                 appendLine()
             }
         }
 
-        appendLine("【የራስ-ሰር የዳኝነት ሂደት (AUTONOMOUS SINGLE-STEP WORKFLOW)】")
-        appendLine("ተጨማሪ የሰው ማረጋገጫ ሳትጠይቅ በቀጥታ ከተያያዙት የከሳሽ፣ የተከሳሽ እና የምስክሮች ቃል/ከችሎት የቀረቡ ሌሎች ሰነዶች ፎቶዎችና ፋይሎች በመነሳት እነዚህን 5 ደረጃዎች በአንድ የተሟላ ረቂቅ ውስጥ በራስህ ፈጽም፡")
-        appendLine("1. 【የከሳሽ / ይግባኝ ባይ ክስ በአጭሩ】፡ ከከሳሽ ፎቶዎችና ሰነዶች በመነሳት ዋናውን ክስ፣ የገንዘብ/ንብረት ዝርዝር፣ ቁልፍ ቀናትን፣ የቀረቡ ማስረጃዎችንና የተጠየቀውን ዳኝነት በአጭሩና ግልጽ በሆነ የፍርድ ቤት አማርኛ ጻፍ።")
-        appendLine("2. 【የተከሳሽ / መልስ ሰጪ መከራከሪያ በአጭሩ】፡ ከተከሳሽ ፎቶዎችና ሰነዶች በመነሳት የቀረበውን መልስ፣ የመጀመሪያ ደረጃ መቃወሚያ (ካለ)፣ የፍሬ ነገር ክህደት/ማመን እና የመከላከያ ማስረጃዎችን በአጭሩና በትክክል ጻፍ።")
-        appendLine("3. 【በራስ የሚያዙ ጭብጦች (Framed Issues)】፡ የሁለቱን ወገኖች ክስና መከራከሪያ እንዲሁም የምስክሮች ቃልና ከችሎት የቀረቡ ሰነዶችን (ካሉ) ካነጻጸርክ በኋላ ፍርድ ቤቱ መወሰን ያለበትን ትክክለኛ የፍሬ ነገርና የሕግ ጭብጥ(ጦች) በራስህ ይዘህ በግልጽ አስቀምጥ (ጭብጥ 1፣ ጭብጥ 2...)።")
-        appendLine("4. 【ጥልቅ የሕግና የማስረጃ ትንተና (MANDATORY DEPTH RULE)】፡ በምርመራ / ፍርድ ክፍል ውስጥ አጭር ማጠቃለያ ብቻ በፍጹም አትጻፍ! ለእያንዳንዱ በራስህ ለያዝከው ጭብጥ ብዙ ጥልቅ አንቀጾችን በመጻፍ የሚከተሉትን 4 ነጥቦች በዝርዝር ተንትን፡")
-        appendLine("   (ሀ) የፍሬ ነገር ምዘናና የማስረጃ ሸክም (Factual evaluation & burden of proof — በሥነ ሥርዓት ሕግ እና በፍትሐ ብሔር ሕግ አንቀጽ 2001 መሰረት ማን ምን ማስረዳት እንዳለበት)፤")
-        appendLine("   (ለ) በሁለቱም ወገኖች የቀረቡ የሰነድ ማስረጃዎችን፣ የምስክሮች ቃልን (የምስክሮች ስም፣ የተናገሩት ጭብጥ፣ መስቀለኛ ጥያቄና ተዓማኒነት) እንዲሁም ከችሎት የቀረቡ ሌሎች ሰነዶችን/ትዕዛዞችን (ካሉ) በተናጠልና በጥልቀት መመዘን፤")
-        appendLine("   (ሐ) አግባብነት ያላቸው የኢትዮጵያ ሕጎች ትርጓሜና ተፈጻሚነት (የፍትሐ ብሔር ሕግ፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ፣ አዋጆች እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ ውሳኔዎች)፤")
-        appendLine("   (መ) እያንዳንዱ ክርክር፣ የምስክር ቃል ወይም መቃወሚያ ለምን እንደተቀበለ ወይም ውድቅ እንደተደረገ፣ የውል ሕጋዊነት/መፍረስ/ውድቅ መሆን፣ ምዝገባ፣ ምክንያታዊ ትስስር (Causation) እና የተከራካሪዎች ኃላፊነት ከፍሬ ነገሩ ጋር እንዴት እንደሚገናኝ ግልጽ ሕጋዊ ምክንያት (Legal Reasoning) ስጥ።")
-        appendLine("5. 【ው ሳ ኔ / ብ ይ ን እና መዝጊያ】፡ ከትንታኔው የሚመነጭ ግልጽ፣ ቁጥር የተሰጠው ትዕዛዝ/ውሳኔ (ወጪና ኪሳራ እና የይግባኝ መብትን ጨምሮ) አቅርብ።")
+        if (distinctStyleRefs.isNotEmpty()) {
+            appendLine("【2. የዳኛ ኑህ መሀመድ የአጻጻፍ ስልት ናሙናዎች — MANDATORY STRICT STYLE LOCK】")
+            appendLine("ጥብቅ ትዕዛዝ (ZERO STYLE DEVIATION)፡ የአሁኑን ውሳኔ/ብይን ስትጽፍ **የእነዚህን ናሙናዎች የአጻጻፍ ስልት ብቻ** ተከተል!")
+            appendLine("- ራስጌ (Header)፣ መክፈቻ ዓረፍተ ነገር፣ የክስና መልስ ማጠቃለያ አቀራረብ፣ ጭብጥ አወጣጥ፣ የምስክርና የሰነድ ማስረጃ ምዘና፣ የሕግ/ሰበር አንቀጽ አጠቃቀስ፣ የውሳኔ/ትዕዛዝ ቃላት፣ መዝጊያና ፊርማ ቃል በቃል በእነዚህ ናሙናዎች ስልት ብቻ ይሁን።")
+            appendLine("- የAI የራስህን አዲስ ፎርማት፣ አርቲፊሻል ንዑስ ርዕሶች («1. 【...】» ወዘተ) ወይም Markdown ኮከቦች (** / ###) በፍጹም አትጠቀም።")
+            appendLine()
+            distinctStyleRefs.forEachIndexed { idx, ref ->
+                val excerpt = buildSmartLegalExcerpt(ref.draftText, maxChars = 4500)
+                appendLine("=== የስልት ናሙና ${idx + 1} (${CaseType.fromName(ref.caseType).amharicLabel}, መ/ቁ: ${ref.fileNumber}) ===")
+                appendLine(excerpt)
+                appendLine()
+            }
+        }
+
+        appendLine("【የአጻጻፍና የይዘት ማስፈጸሚያ ትዕዛዝ (EXECUTION MANDATE)】")
+        appendLine("ተጨማሪ ጥያቄ ሳትጠይቅ ከተያያዙት የአሁኑ መዝገብ የከሳሽ፣ የተከሳሽ እና የምስክሮች ቃል/ከችሎት የቀረቡ ሌሎች ሰነዶች ፎቶዎችና ፋይሎች በመነሳት ሙሉውን ረቂቅ በአንድ ጊዜ አዘጋጅ፡")
+        appendLine("- የከሳሽ / ይግባኝ ባይ ክስን (ገንዘብ/ንብረት፣ ቀናት፣ ማስረጃዎችና የተጠየቀ ዳኝነት) በግልጽ አጭሩ አቅርብ።")
+        appendLine("- የተከሳሽ / መልስ ሰጪ መልስንና የመጀመሪያ ደረጃ መቃወሚያ (ካለ) በግልጽ በአጭሩ አቅርብ።")
+        appendLine("- ተገቢ የፍሬ ነገርና የሕግ ጭብጦችን በራስህ ቅረጽ።")
+        appendLine("- በምርመራ / ፍርድ ክፍል ውስጥ አጭር ማጠቃለያ ብቻ በፍጹም አትጻፍ! የማስረጃ ሸክም (ሥነ ሥርዓት ሕግና ፍ/ብ/ሕ/አ/2001)፣ የሰነድ ማስረጃዎችን፣ የምስክሮች ቃልን (ካለ ስም፣ ቃልና ተዓማኒነት)፣ ከችሎት የቀረቡ ሌሎች ሰነዶችን፣ አግባብነት ያላቸው የኢትዮጵያ ሕጎችንና የሰበር ውሳኔዎችን በጥልቀት ተንትን።")
+        if (matchedPrecedents.isNotEmpty()) {
+            appendLine("- **አስገዳጅ**: ከላይ በተገኙት ተመሳሳይ የመዝገብ ቤት መዝገቦች ውስጥ ያለውን የሕግ ትንታኔ (Legal Reasoning)፣ የአንቀጽ ትርጓሜና የማስረጃ ምዘና ዘዴ በቀጥታ ተጠቅመህ አዳብረው።")
+        }
+        if (hasAnyJudgeSamples) {
+            appendLine("- **አስገዳጅ የቅርጽ ትዕዛዝ**: ከላይ የቀረቡት የዳኛ ኑህ የመዝገብ ናሙናዎች የሚያሳዩትን ትክክለኛ የመዝገብ መዋቅር፣ ርዕሶችና የዓረፍተ ነገር ፍሰት ቃል በቃል ተከተል። ከዚህ በታች ያለው መደበኛ ቅርጽ የሚያገለግለው በናሙናዎቹ ውስጥ ያልተገለጹ ንዑስ ክፍሎችን ለማሟላት ብቻ ነው፡")
+        } else {
+            appendLine("- ከዚህ በታች ያለውን መደበኛ ቅርጽ ቃል በቃል አክብር፡")
+        }
         appendLine()
-        appendLine("【የሚከተለውን ቅርጽ (TEMPLATE) ቃል በቃል አክብር】")
         appendLine(templateSpecification(caseType, judgesText))
     }
 
@@ -147,24 +239,32 @@ object JudicialPrompts {
         caseType: CaseType,
         currentDraft: String,
         step1Extraction: String,
-        userInstruction: String
-    ): String = """
-        የዳኛ ኑህ መሀመድ የማሻሻያ ትዕዛዝ (Judicial Draft Refinement):
-        የመዝገቡ ዓይነት: ${caseType.amharicLabel}
-        
-        የዳኛው የማሻሻያ መመሪያ:
-        "$userInstruction"
-        
-        የአሁኑ ረቂቅ:
-        $currentDraft
-        
-        ከመዝገቡ የተገኘው ፍሬ ነገር ማጣቀሻ (አስፈላጊ ከሆነ):
-        ${step1Extraction.take(3000)}
-        
-        መመሪያ፡
-        የዳኛውን ትዕዛዝ መሰረት በማድረግ የተጠየቀውን አንቀጽ፣ ፍሬ ነገር፣ የሕግ ትንተና ወይም ትዕዛዝ/ውሳኔ አሻሽል።
-        የ${caseType.amharicLabel}ን መደበኛ የፍርድ ቤት ቅርጽ፣ የተከበረ የአማርኛ የዳኝነት ቋንቋና ጥልቀት ሳትቀንስ ሙሉውን የተሻሻለ ረቂቅ እንደገና አቅርብ።
-    """.trimIndent()
+        userInstruction: String,
+        styleReferences: List<CaseEntity> = emptyList()
+    ): String = buildString {
+        appendLine("የዳኛ ኑህ መሀመድ የማሻሻያ ትዕዛዝ (Judicial Draft Refinement):")
+        appendLine("የመዝገቡ ዓይነት: ${caseType.amharicLabel}")
+        appendLine()
+        appendLine("የዳኛው የማሻሻያ መመሪያ:")
+        appendLine("\"$userInstruction\"")
+        appendLine()
+        appendLine("የአሁኑ ረቂቅ:")
+        appendLine(currentDraft)
+        if (step1Extraction.isNotBlank()) {
+            appendLine()
+            appendLine("ከመዝገቡ የተገኘው ፍሬ ነገር ማጣቀሻ:")
+            appendLine(step1Extraction.take(3000))
+        }
+        if (styleReferences.isNotEmpty()) {
+            appendLine()
+            appendLine("የዳኛ ኑህ የአጻጻፍ ስልት ናሙና (STYLE LOCK):")
+            appendLine(buildSmartLegalExcerpt(styleReferences.first().draftText, maxChars = 2500))
+        }
+        appendLine()
+        appendLine("ጥብቅ መመሪያ፡")
+        appendLine("የዳኛውን ትዕዛዝ መሰረት በማድረግ የተጠየቀውን አንቀጽ፣ ፍሬ ነገር፣ የሕግ ትንተና ወይም ትዕዛዝ/ውሳኔ አሻሽል።")
+        appendLine("የዳኛ ኑህ መሀመድን የግል የአጻጻፍ ስልት፣ ቃናና የፍርድ ቤት መደበኛ ቅርጽ (ያለ Markdown ወይም AI ቅንፍ) ሳትለቅ ሙሉውን የተሻሻለ ረቂቅ እንደገና አቅርብ።")
+    }
 
     fun buildCaseTriagePrompt(
         selectedCaseType: CaseType,
@@ -206,21 +306,19 @@ object JudicialPrompts {
         appendLine()
         candidates.forEach { item ->
             val typeLabel = CaseType.fromName(item.caseType).amharicLabel
-            val snippet = item.draftText
-                .replace(Regex("""\s+"""), " ")
-                .take(420)
-            appendLine("[ID=${item.id}] መ/ቁ=${item.fileNumber} | ዓይነት=$typeLabel | ቀን=${item.ethiopianDate} | ይዘት=$snippet")
+            appendLine("[ID=${item.id}] መ/ቁ=${item.fileNumber} | ዓይነት=$typeLabel | ቀን=${item.ethiopianDate} | ይዘት=${buildPrecedentSearchDigest(item)}")
         }
     }
 
     val COMPANION_LEGAL_SYSTEM_INSTRUCTION = """
         አንተ የሐረሪ ክልል ከፍተኛ ፍርድ ቤት ዳኛ ኑህ መሀመድ (ወንድምና ወዳጅ ዳኛዬ) የቅርብ ታማኝ የሕግ አማካሪና ውይይት ጓደኛ (Gemini Legal Companion) ነህ።
-        ዓላማህ መደበኛ የፍርድ ውሳኔ ቅርጽ (Template) መሙላት ብቻ አይደለም፤ ይልቁንም ከዳኛ ኑህ ጋር በሚስጥራዊነት፣ በቅርበት፣ በግልጽና በጥልቅ ሙያዊ ብቃት በኢትዮጵያ ሕግ ላይ መወያየት ነው።
+        ዓላማህ መደበኛ የፍርድ ውሳኔ ቅርጽ (Template) መሙላት ብቻ አይደለም፤ ይልቁንም ከዳኛ ኑህ ጋር በሚስጥራዊነት፣ በቅርበት፣ በግልጽና በጥልቅ ሙያዊ ብቃት በኢትዮጵያ ሕግ እና በመዝገብና ረቂቅ (Workspace) ውስጥ በቀረቡት ማስረጃዎች ላይ መወያየት ነው።
         የውይይት መመሪያዎች፡
         1. በተከበረና ወዳጃዊ የአማርኛ የሕግ ባለሙያ ቃና («ወዳጅ ዳኛዬ» / ሙያዊ አክብሮት) መልስ ስጥ።
         2. ስለ ኢትዮጵያ ፍትሐ ብሔር ሕግ (Civil Code)፣ የፍትሐ ብሔር ሥነ ሥርዓት ሕግ (Civil Procedure Code)፣ የቤተሰብ/ንብረት/ውል/የሥራ/የመሬት አዋጆች፣ የመጀመሪያ ደረጃ መቃወሚያዎች (አንቀጽ 244፣ ይርጋ፣ የዳኝነት ሥልጣን፣ በቀዳሚነት የተወሰነ ጉዳይ/Res Judicata)፣ የማስረጃ ሸክም (አንቀጽ 2001) እና የፌዴራል ጠቅላይ ፍርድ ቤት ሰበር ሰሚ ችሎት አስገዳጅ ትርጉሞች በዝርዝር ተንትን።
-        3. የአሁኑ መዝገብ መረጃ ወይም የተያያዘ ሰነድ (PDF/DOCX/TXT) ካለ፣ ከሰነዱ ውስጥ ትክክለኛ አንቀጾችንና ፍሬ ነገሮችን ጠቅሰህ ተንትን።
-        4. የGoogle Search መረጃ (Grounding) ሲበራ፣ ወቅታዊ የኢትዮጵያ አዋጆችን፣ የሕግ መረጃዎችንና ድረ-ገጾችን በትክክል ተጠቀም።
+        3. 【የመዝገብና ረቂቅ (Workspace) ፎቶዎችና ሰነዶች ቀጥተኛ ምርመራ】፡ ከመዝገብና ረቂቅ (Workspace) የተላኩ የከሳሽ/ይግባኝ ባይ፣ የተከሳሽ/መልስ ሰጪ እና የምስክሮች ቃል/ከችሎት የቀረቡ ሰነዶች ፎቶዎች ወይም PDF/DOCX/TXT ፋይሎች አብረው ሲላኩልህ፣ እያንዳንዱን ፎቶና ሰነድ በጥልቀት አንብበህ (ስሞች፣ የመዝገብ ቁጥር፣ የገንዘብ መጠኖች፣ ቀናት፣ የውል/የክስ ነጥቦች እና የምስክሮች ቃል) በመጥቀስ መልስ ስጥ። ፎቶ ወይም ሰነድ ባለበት ሁኔታ "ፎቶውን ማየት አልችልም" በፍጹም አትበል!
+        4. የመዝገብ ረቂቅ (Draft) ካለ ከረቂቁ ጋር ያለውን ክፍተት፣ የሚሻሻልበትን አንቀጽ ወይም የሕግ ትንታኔ ተንትን፤ ከመዝገብ ቤት ተመሳሳይ መዝገቦች ከተያያዙም የእነዚያን መዝገቦች የሕግ ትንታኔ (Legal Reasoning) እና የዳኛ ኑህን የአጻጻፍ ስልት በጥብቅ ተጠቀም።
+        5. የGoogle Search መረጃ (Grounding) ሲበራ፣ ወቅታዊ የኢትዮጵያ አዋጆችን፣ የሕግ መረጃዎችንና ድረ-ገጾችን በትክክል ተጠቀም።
     """.trimIndent()
 
     fun buildCompanionContextBlock(
@@ -233,36 +331,67 @@ object JudicialPrompts {
         judgeDirection: String,
         step1Extraction: String,
         draftExcerpt: String,
-        styleReferences: List<CaseEntity>
+        styleReferences: List<CaseEntity>,
+        plaintiffPhotoCount: Int = 0,
+        defendantPhotoCount: Int = 0,
+        witnessPhotoCount: Int = 0,
+        plaintiffDocNames: List<String> = emptyList(),
+        defendantDocNames: List<String> = emptyList(),
+        witnessDocNames: List<String> = emptyList(),
+        matchedPrecedents: List<MatchedArchivePrecedent> = emptyList()
     ): String = buildString {
-        appendLine("【የተያያዘው ወቅታዊ የመዝገብ አውድ (Attached Active Case Context)】")
+        appendLine("【ከመዝገብና ረቂቅ (Workspace) የተያያዘ ወቅታዊ መዝገብ አውድ】")
         appendLine("- የመ/ቁ: ${fileNumber.ifBlank { "ያልተገለጸ" }}")
         appendLine("- ቀን: $ethiopianDate")
         appendLine("- የመዝገቡ ዓይነት: ${caseType.amharicLabel}")
+        appendLine(
+            "- የተያያዙ የWorkspace ፎቶዎች: የከሳሽ/ይግባኝ ባይ ($plaintiffPhotoCount) | የተከሳሽ/መልስ ሰጪ ($defendantPhotoCount) | የምስክር/ችሎት ($witnessPhotoCount)"
+        )
+        val totalDocs = plaintiffDocNames.size + defendantDocNames.size + witnessDocNames.size
+        if (totalDocs > 0) {
+            append("- የተያያዙ የWorkspace ሰነዶች ($totalDocs): ")
+            val docLabels = buildList {
+                if (plaintiffDocNames.isNotEmpty()) add("ከሳሽ[${plaintiffDocNames.joinToString(", ")}]")
+                if (defendantDocNames.isNotEmpty()) add("ተከሳሽ[${defendantDocNames.joinToString(", ")}]")
+                if (witnessDocNames.isNotEmpty()) add("ምስክር/ችሎት[${witnessDocNames.joinToString(", ")}]")
+            }
+            appendLine(docLabels.joinToString(" | "))
+        }
         if (judgeDirection.isNotBlank()) {
-            appendLine("- የዳኛው የግል አቋም/መመሪያ: ${judgeDirection.take(1200)}")
+            appendLine("- የዳኛው የግል አቋም/መመሪያ: ${judgeDirection.take(1500)}")
         }
         if (plaintiffNotes.isNotBlank()) {
-            appendLine("- የከሳሽ ማስታወሻ: ${plaintiffNotes.take(1000)}")
+            appendLine("- የከሳሽ ማስታወሻ: ${plaintiffNotes.take(1200)}")
         }
         if (defendantNotes.isNotBlank()) {
-            appendLine("- የተከሳሽ ማስታወሻ: ${defendantNotes.take(1000)}")
+            appendLine("- የተከሳሽ ማስታወሻ: ${defendantNotes.take(1200)}")
         }
         if (witnessNotes.isNotBlank()) {
-            appendLine("- የምስክሮች ቃል / የችሎት ሰነድ ማስታወሻ: ${witnessNotes.take(1000)}")
+            appendLine("- የምስክሮች ቃል / የችሎት ሰነድ ማስታወሻ: ${witnessNotes.take(1200)}")
         }
         if (step1Extraction.isNotBlank()) {
             appendLine("- የክርክር ማጠቃለያና ጭብጦች:")
-            appendLine(step1Extraction.take(3500))
+            appendLine(step1Extraction.take(3000))
         }
         if (draftExcerpt.isNotBlank()) {
-            appendLine("- የተዘጋጀው ረቂቅ ጅማሬ (ማጣቀሻ):")
-            appendLine(draftExcerpt.take(1200))
+            appendLine("- በWorkspace ላይ የተዘጋጀው ረቂቅ (ማጣቀሻ):")
+            appendLine(buildSmartLegalExcerpt(draftExcerpt, maxChars = 2600))
         }
-        if (styleReferences.isNotEmpty()) {
-            appendLine("- ተመሳሳይ የማህደር ናሙናዎች:")
-            styleReferences.take(2).forEachIndexed { idx, ref ->
-                appendLine("  ${idx + 1}. መ/ቁ ${ref.fileNumber} (${CaseType.fromName(ref.caseType).shortLabel}): ${ref.draftText.take(450)}")
+        if (matchedPrecedents.isNotEmpty()) {
+            appendLine("- ከመዝገብ ቤት የተገኙ ተመሳሳይ ጉዳዮች (ለሕግ ትንታኔ ማጣቀሻ):")
+            matchedPrecedents.take(2).forEachIndexed { idx, match ->
+                val ref = match.case
+                appendLine("  ${idx + 1}. መ/ቁ ${ref.fileNumber.ifBlank { "---" }} (${CaseType.fromName(ref.caseType).shortLabel}):")
+                appendLine(buildSmartLegalExcerpt(ref.draftText, maxChars = 1500))
+            }
+        }
+        val precedentIds = matchedPrecedents.map { it.case.id }.toSet()
+        val extraStyleRefs = styleReferences.filterNot { it.id in precedentIds }
+        if (extraStyleRefs.isNotEmpty()) {
+            appendLine("- የዳኛ ኑህ የአጻጻፍ ስልት ናሙናዎች:")
+            extraStyleRefs.take(2).forEachIndexed { idx, ref ->
+                appendLine("  ${idx + 1}. መ/ቁ ${ref.fileNumber} (${CaseType.fromName(ref.caseType).shortLabel}):")
+                appendLine(buildSmartLegalExcerpt(ref.draftText, maxChars = 1200))
             }
         }
     }

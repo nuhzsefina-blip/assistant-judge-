@@ -79,11 +79,38 @@ object ImageProcessor {
         savedPaths
     }
 
-    suspend fun loadBitmaps(paths: List<String>): List<Bitmap> = withContext(Dispatchers.IO) {
+    suspend fun loadBitmaps(
+        paths: List<String>,
+        maxDimension: Int = MAX_WIDTH
+    ): List<Bitmap> = withContext(Dispatchers.IO) {
         paths.mapNotNull { path ->
             runCatching {
                 val file = File(path)
-                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+                if (!file.exists()) return@mapNotNull null
+                if (maxDimension >= MAX_WIDTH) {
+                    return@runCatching BitmapFactory.decodeFile(file.absolutePath)
+                }
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                var sampleSize = 1
+                val longest = maxOf(bounds.outWidth, bounds.outHeight)
+                while (longest / sampleSize > maxDimension * 2) {
+                    sampleSize *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@mapNotNull null
+                val curLongest = maxOf(decoded.width, decoded.height)
+                if (curLongest <= maxDimension) {
+                    decoded
+                } else {
+                    val ratio = maxDimension.toFloat() / curLongest.toFloat()
+                    val w = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                    val h = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                    val scaled = decoded.scale(w, h)
+                    if (scaled !== decoded) decoded.recycle()
+                    scaled
+                }
             }.getOrNull()
         }
     }

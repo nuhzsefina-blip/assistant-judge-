@@ -607,6 +607,11 @@ fun JudicialAssistantApp(
                                 onStopLiveSession = viewModel::stopLiveJudicialSession,
                                 onClearChat = viewModel::clearCompanionChat,
                                 onApplyInsightToDirection = viewModel::applyInsightToJudgeDirection,
+                                onApplyToDraftOrGenerate = viewModel::applyCompanionInsightToDraft,
+                                onOpenWorkspace = {
+                                    viewModel.selectTab(NavTab.WORKSPACE)
+                                    scope.launch { scrollState.animateScrollTo(0) }
+                                },
                                 onOpenLegalSearchModal = { viewModel.openLegalSearchModal() },
                                 onOpenDocViewer = { payload -> activeDocViewerPayload = payload },
                                 onNotify = viewModel::showToast
