@@ -249,6 +249,7 @@ fun DocumentReaderModal(
     onCopyText: (String) -> Unit,
     onSendToCompanion: (DocViewerPayload) -> Unit,
     onExportPdf: ((CaseEntity) -> Unit)?,
+    onExportWord: ((CaseEntity) -> Unit)? = null,
     voiceStatus: NuhVoiceStatus = NuhVoiceStatus.IDLE,
     voiceQueueState: NuhVoiceQueueState = NuhVoiceQueueState(),
     voiceEngineError: String? = null,
@@ -466,6 +467,23 @@ fun DocumentReaderModal(
                             Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("PDF", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    if (entity != null && onExportWord != null) {
+                        Button(
+                            onClick = { onExportWord(entity) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DefendantBlueTint,
+                                contentColor = DefendantBlue
+                            ),
+                            border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("reader_export_word_button")
+                        ) {
+                            Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Word", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

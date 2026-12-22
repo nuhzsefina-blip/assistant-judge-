@@ -541,6 +541,17 @@ fun JudicialAssistantApp(
                                         text = workspace.draftText
                                     )
                                 },
+                                onExportWord = {
+                                    viewModel.exportWord(
+                                        fileNumber = workspace.fileNumber,
+                                        ethiopianDate = workspace.ethiopianDate,
+                                        judgesText = workspace.judgesText,
+                                        caseType = workspace.caseType,
+                                        text = workspace.draftText,
+                                        plaintiffNotes = workspace.plaintiffNotes,
+                                        defendantNotes = workspace.defendantNotes
+                                    )
+                                },
                                 onSendRefinement = viewModel::sendRefinementMessage,
                                 onOpenDocViewer = { payload -> activeDocViewerPayload = payload },
                                 voiceStatus = voiceStatus,
@@ -656,6 +667,17 @@ fun JudicialAssistantApp(
                                         fileNumber = entity.fileNumber,
                                         caseType = CaseType.fromName(entity.caseType),
                                         text = entity.draftText
+                                    )
+                                },
+                                onExportWord = { entity ->
+                                    viewModel.exportWord(
+                                        fileNumber = entity.fileNumber,
+                                        ethiopianDate = entity.ethiopianDate,
+                                        judgesText = entity.judgesText,
+                                        caseType = CaseType.fromName(entity.caseType),
+                                        text = entity.draftText,
+                                        plaintiffNotes = entity.plaintiffLabel,
+                                        defendantNotes = entity.defendantLabel
                                     )
                                 },
                                 onOpenDocViewer = { payload -> activeDocViewerPayload = payload },
@@ -840,6 +862,17 @@ fun JudicialAssistantApp(
                     fileNumber = entity.fileNumber,
                     caseType = CaseType.fromName(entity.caseType),
                     text = entity.draftText
+                )
+            },
+            onExportWord = { entity ->
+                viewModel.exportWord(
+                    fileNumber = entity.fileNumber,
+                    ethiopianDate = entity.ethiopianDate,
+                    judgesText = entity.judgesText,
+                    caseType = CaseType.fromName(entity.caseType),
+                    text = entity.draftText,
+                    plaintiffNotes = entity.plaintiffLabel,
+                    defendantNotes = entity.defendantLabel
                 )
             },
             voiceStatus = voiceStatus,

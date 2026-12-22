@@ -43,6 +43,7 @@ import com.example.util.DocumentImporter
 import com.example.util.EthiopianCalendarHelper
 import com.example.util.ImageProcessor
 import com.example.util.ImportedDocumentResult
+import com.example.util.JudicialDocxExporter
 import com.example.util.JudicialNotificationHelper
 import com.example.util.JudicialPdfExporter
 import com.example.util.VoiceRecorderController
@@ -2497,6 +2498,49 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                 },
                 onFailure = { err ->
                     _toastMessage.value = "PDF ማዘጋጀት አልተቻለም፡ ${err.message}"
+                }
+            )
+        }
+    }
+
+    fun exportWord(
+        fileNumber: String,
+        ethiopianDate: String,
+        judgesText: String,
+        caseType: CaseType,
+        text: String,
+        plaintiffNotes: String = "",
+        defendantNotes: String = ""
+    ) {
+        if (text.isBlank()) {
+            _toastMessage.value = "ወደ Word (.docx) ለመቀየር መጀመሪያ ጽሁፍ መኖር አለበት።"
+            return
+        }
+        viewModelScope.launch {
+            val decisionData = JudicialDocxExporter.parseCourtDecisionText(
+                rawText = text,
+                fallbackFileNumber = fileNumber,
+                fallbackDate = ethiopianDate,
+                fallbackJudgesText = judgesText,
+                caseType = caseType,
+                fallbackPlaintiffNotes = plaintiffNotes,
+                fallbackDefendantNotes = defendantNotes
+            )
+            val result = JudicialDocxExporter.exportDecisionToWord(
+                context = appContext,
+                data = decisionData
+            )
+            result.fold(
+                onSuccess = { uri ->
+                    JudicialDocxExporter.launchShareOrOpenWord(
+                        context = appContext,
+                        uri = uri,
+                        title = "${decisionData.headerType.amharicLabel} - ${decisionData.caseNumber}"
+                    )
+                    _toastMessage.value = "የWord ሰነድ (Power Geez Unicode1 • 12pt) ተዘጋጅቷል።"
+                },
+                onFailure = { err ->
+                    _toastMessage.value = "Word (.docx) ማዘጋጀት አልተቻለም፡ ${err.message}"
                 }
             )
         }

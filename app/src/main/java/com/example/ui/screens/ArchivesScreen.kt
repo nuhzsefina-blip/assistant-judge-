@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
@@ -123,6 +124,7 @@ fun ArchivesScreen(
     onDeleteArchiveItem: (String) -> Unit,
     onLoadIntoWorkspace: (CaseEntity) -> Unit,
     onExportPdf: (CaseEntity) -> Unit,
+    onExportWord: (CaseEntity) -> Unit = {},
     onOpenDocViewer: (DocViewerPayload) -> Unit,
     onOpenLegalSearchModal: () -> Unit
 ) {
@@ -248,6 +250,7 @@ fun ArchivesScreen(
                         onToggleStyleReference = onToggleStyleReference,
                         onLoadIntoWorkspace = onLoadIntoWorkspace,
                         onExportPdf = onExportPdf,
+                        onExportWord = onExportWord,
                         onOpenDocViewer = onOpenDocViewer
                     )
                 }
@@ -342,6 +345,7 @@ fun ArchivesScreen(
                                     onLoadIntoWorkspace(it)
                                 },
                                 onExportPdf = onExportPdf,
+                                onExportWord = onExportWord,
                                 onOpenDocViewer = { payload ->
                                     selectedCase = null
                                     onOpenDocViewer(payload)
@@ -983,6 +987,7 @@ private fun ArchiveDetailPane(
     onToggleStyleReference: (CaseEntity) -> Unit,
     onLoadIntoWorkspace: (CaseEntity) -> Unit,
     onExportPdf: (CaseEntity) -> Unit,
+    onExportWord: (CaseEntity) -> Unit,
     onOpenDocViewer: (DocViewerPayload) -> Unit
 ) {
     if (item == null) {
@@ -1071,6 +1076,21 @@ private fun ArchiveDetailPane(
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("ወደ PDF ቀይር (Export Locked PDF)", fontWeight = FontWeight.Bold)
+                }
+
+                Button(
+                    onClick = { onExportWord(item) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DefendantBlueTint,
+                        contentColor = DefendantBlue
+                    ),
+                    border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("archive_export_word_button")
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ወደ Word (.docx)", fontWeight = FontWeight.Bold)
                 }
 
                 OutlinedButton(

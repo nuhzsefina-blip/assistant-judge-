@@ -161,6 +161,7 @@ fun WorkspaceScreen(
     onGradeSelect: (DraftGrade) -> Unit,
     onSaveToArchive: () -> Unit,
     onExportPdf: () -> Unit,
+    onExportWord: () -> Unit = {},
     onSendRefinement: (String) -> Unit,
     onOpenDocViewer: (DocViewerPayload) -> Unit,
     voiceStatus: NuhVoiceStatus = NuhVoiceStatus.IDLE,
@@ -354,6 +355,7 @@ fun WorkspaceScreen(
                         onGradeSelect = onGradeSelect,
                         onSaveToArchive = onSaveToArchive,
                         onExportPdf = onExportPdf,
+                        onExportWord = onExportWord,
                         onSendRefinement = onSendRefinement,
                         voiceStatus = voiceStatus,
                         voiceQueueState = voiceQueueState,
@@ -465,6 +467,7 @@ fun WorkspaceScreen(
                     onGradeSelect = onGradeSelect,
                     onSaveToArchive = onSaveToArchive,
                     onExportPdf = onExportPdf,
+                    onExportWord = onExportWord,
                     onSendRefinement = onSendRefinement,
                     voiceStatus = voiceStatus,
                     voiceQueueState = voiceQueueState,
@@ -1528,6 +1531,7 @@ private fun WorkspaceOutputColumn(
     onGradeSelect: (DraftGrade) -> Unit,
     onSaveToArchive: () -> Unit,
     onExportPdf: () -> Unit,
+    onExportWord: () -> Unit,
     onSendRefinement: (String) -> Unit,
     voiceStatus: NuhVoiceStatus,
     voiceQueueState: NuhVoiceQueueState,
@@ -1685,6 +1689,21 @@ private fun WorkspaceOutputColumn(
                         Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("ወደ PDF ቀይር")
+                    }
+
+                    Button(
+                        onClick = onExportWord,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DefendantBlueTint,
+                            contentColor = DefendantBlue
+                        ),
+                        border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("export_draft_word_button")
+                    ) {
+                        Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("ወደ Word (.docx)")
                     }
 
                     OutlinedButton(
