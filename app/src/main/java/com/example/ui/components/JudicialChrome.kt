@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +31,7 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -76,14 +77,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.AiModelOption
 import com.example.data.JudicialSettings
@@ -114,7 +117,11 @@ fun JudicialHeroHeader(
     onToggleTheme: () -> Unit,
     onSelectModel: (AiModelOption) -> Unit,
     onOpenLegalSearchModal: () -> Unit,
-    onOpenVoiceCommandModal: () -> Unit
+    onOpenVoiceCommandModal: () -> Unit,
+    pendingRemindersCount: Int = 0,
+    onOpenRemindersDialog: () -> Unit = {},
+    offlinePendingCount: Int = 0,
+    onFlushOfflineSync: () -> Unit = {}
 ) {
     var modelMenuExpanded by remember { mutableStateOf(false) }
     val selectedModel = AiModelOption.fromModelId(settings.preferredModelId)
@@ -152,8 +159,24 @@ fun JudicialHeroHeader(
                     .fillMaxWidth()
                     .height(106.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_court_crest_1796593385210),
+                val headerContext = LocalContext.current
+                val crestRequest = remember(headerContext) {
+                    ImageRequest.Builder(headerContext)
+                        .data(R.drawable.img_court_crest_1796593385210)
+                        .size(960, 420)
+                        .crossfade(false)
+                        .build()
+                }
+                val iconRequest = remember(headerContext) {
+                    ImageRequest.Builder(headerContext)
+                        .data(R.drawable.judicial_icon_foreground_1796593383779)
+                        .size(192, 192)
+                        .crossfade(false)
+                        .build()
+                }
+
+                AsyncImage(
+                    model = crestRequest,
                     contentDescription = "የሐረሪ ክልል ከፍተኛ ፍርድ ቤት አርማ",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -180,8 +203,8 @@ fun JudicialHeroHeader(
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.judicial_icon_foreground_1796593383779),
+                    AsyncImage(
+                        model = iconRequest,
                         contentDescription = "የዳኝነት አርማ",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -309,6 +332,26 @@ fun JudicialHeroHeader(
                 modifier = Modifier.testTag("header_voice_command_chip"),
                 onClick = onOpenVoiceCommandModal
             )
+
+            // Court Calendar & Hearing Reminders chip
+            StatusPillChip(
+                text = if (pendingRemindersCount > 0) "ቀጠሮዎች ($pendingRemindersCount)" else "ቀጠሮዎች",
+                icon = Icons.Default.CalendarMonth,
+                accentColor = if (pendingRemindersCount > 0) JudicialGold else DefendantBlue,
+                modifier = Modifier.testTag("header_reminders_chip"),
+                onClick = onOpenRemindersDialog
+            )
+
+            // Offline Sync Queue badge (visible when operations are queued)
+            if (offlinePendingCount > 0) {
+                StatusPillChip(
+                    text = "ወረፋ: $offlinePendingCount ላክ",
+                    icon = Icons.Default.HourglassEmpty,
+                    accentColor = CoralDanger,
+                    modifier = Modifier.testTag("header_offline_queue_chip"),
+                    onClick = onFlushOfflineSync
+                )
+            }
 
             // API Key / Provider toggle chip
             StatusPillChip(

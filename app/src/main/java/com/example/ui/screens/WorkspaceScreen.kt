@@ -37,17 +37,20 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -173,10 +177,17 @@ fun WorkspaceScreen(
     onPreviousVoiceChunk: () -> Unit = {},
     onNextVoiceChunk: () -> Unit = {},
     onStopVoiceReader: () -> Unit = {},
+    draftVersionsCount: Int = 0,
+    onDraftTextInlineChange: (String) -> Unit = {},
+    onSaveDraftSnapshot: () -> Unit = {},
+    onOpenVersionHistory: () -> Unit = {},
+    onRunCitationAudit: () -> Unit = {},
+    onScannedImageSaved: (target: String, absolutePath: String) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
     var zoomImagePath by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var scannerTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var selectedAudioTarget by remember { mutableStateOf(VoiceRecordingTarget.WORKSPACE_JUDGE_DIRECTION) }
     var pendingAudioPermissionTarget by remember { mutableStateOf<VoiceRecordingTarget?>(null) }
 
@@ -334,6 +345,9 @@ fun WorkspaceScreen(
                             )
                         },
                         onRemoveWitnessDoc = onRemoveWitnessDoc,
+                        onOpenScanner = { targetKey, label, prefix ->
+                            scannerTarget = Triple(targetKey, label, prefix)
+                        },
                         isTriagingCase = isTriagingCase,
                         onRunTriageClick = onRunTriageClick,
                         onApplyTriageCaseType = onApplyTriageCaseType,
@@ -366,6 +380,11 @@ fun WorkspaceScreen(
                         onPreviousVoiceChunk = onPreviousVoiceChunk,
                         onNextVoiceChunk = onNextVoiceChunk,
                         onStopVoiceReader = onStopVoiceReader,
+                        draftVersionsCount = draftVersionsCount,
+                        onDraftTextInlineChange = onDraftTextInlineChange,
+                        onSaveDraftSnapshot = onSaveDraftSnapshot,
+                        onOpenVersionHistory = onOpenVersionHistory,
+                        onRunCitationAudit = onRunCitationAudit,
                         onNotify = onNotify
                     )
                 }
@@ -451,6 +470,9 @@ fun WorkspaceScreen(
                         )
                     },
                     onRemoveWitnessDoc = onRemoveWitnessDoc,
+                    onOpenScanner = { targetKey, label, prefix ->
+                        scannerTarget = Triple(targetKey, label, prefix)
+                    },
                     isTriagingCase = isTriagingCase,
                     onRunTriageClick = onRunTriageClick,
                     onApplyTriageCaseType = onApplyTriageCaseType,
@@ -478,6 +500,11 @@ fun WorkspaceScreen(
                     onPreviousVoiceChunk = onPreviousVoiceChunk,
                     onNextVoiceChunk = onNextVoiceChunk,
                     onStopVoiceReader = onStopVoiceReader,
+                    draftVersionsCount = draftVersionsCount,
+                    onDraftTextInlineChange = onDraftTextInlineChange,
+                    onSaveDraftSnapshot = onSaveDraftSnapshot,
+                    onOpenVersionHistory = onOpenVersionHistory,
+                    onRunCitationAudit = onRunCitationAudit,
                     onNotify = onNotify
                 )
             }
@@ -489,6 +516,18 @@ fun WorkspaceScreen(
             imagePath = path,
             title = title,
             onDismiss = { zoomImagePath = null }
+        )
+    }
+
+    scannerTarget?.let { (targetKey, label, prefix) ->
+        DocumentScannerDialog(
+            targetLabel = label,
+            filePrefix = prefix,
+            onScannedImageSaved = { path ->
+                onScannedImageSaved(targetKey, path)
+            },
+            onDismiss = { scannerTarget = null },
+            onNotify = onNotify
         )
     }
 }
@@ -528,6 +567,7 @@ private fun WorkspaceInputColumn(
     onRemoveWitnessImage: (String) -> Unit,
     onPickWitnessDocs: () -> Unit,
     onRemoveWitnessDoc: (String) -> Unit,
+    onOpenScanner: (targetKey: String, label: String, prefix: String) -> Unit,
     isTriagingCase: Boolean,
     onRunTriageClick: () -> Unit,
     onApplyTriageCaseType: () -> Unit,
@@ -879,6 +919,7 @@ private fun WorkspaceInputColumn(
         onPickDocs = onPickPlaintiffDocs,
         onRemoveDoc = onRemovePlaintiffDoc,
         onNotesChange = onPlaintiffNotesChange,
+        onScanClick = { onOpenScanner("PLAINTIFF", "የከሳሽ / ይግባኝ ባይ ሰነድ", "plaintiff_scan") },
         onZoomPhoto = { path -> onZoomImage(path, "የከሳሽ / ይግባኝ ባይ ሰነድ") },
         onOpenDoc = { doc ->
             onOpenDocViewer(
@@ -911,6 +952,7 @@ private fun WorkspaceInputColumn(
         onPickDocs = onPickDefendantDocs,
         onRemoveDoc = onRemoveDefendantDoc,
         onNotesChange = onDefendantNotesChange,
+        onScanClick = { onOpenScanner("DEFENDANT", "የተከሳሽ / መልስ ሰጪ ሰነድ", "defendant_scan") },
         onZoomPhoto = { path -> onZoomImage(path, "የተከሳሽ / መልስ ሰጪ ሰነድ") },
         onOpenDoc = { doc ->
             onOpenDocViewer(
@@ -939,6 +981,7 @@ private fun WorkspaceInputColumn(
         onPickDocs = onPickWitnessDocs,
         onRemoveDoc = onRemoveWitnessDoc,
         onNotesChange = onWitnessNotesChange,
+        onScanClick = { onOpenScanner("WITNESS", "የምስክሮች ቃል / የችሎት ሰነድ", "witness_scan") },
         onZoomPhoto = { path -> onZoomImage(path, "የምስክሮች ቃል / የችሎት ሰነድ") },
         onOpenDoc = { doc ->
             onOpenDocViewer(
@@ -1307,6 +1350,7 @@ private fun PartyEvidenceCard(
     onPickDocs: () -> Unit,
     onRemoveDoc: (String) -> Unit,
     onNotesChange: (String) -> Unit,
+    onScanClick: () -> Unit,
     onZoomPhoto: (String) -> Unit,
     onOpenDoc: (AttachedDocumentFile) -> Unit
 ) {
@@ -1386,6 +1430,34 @@ private fun PartyEvidenceCard(
                             )
                             Text(
                                 text = "ሰነድ/PDF (${attachedDocs.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = accentColor
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable(onClick = onScanClick)
+                            .testTag("${testTagPrefix}_scan_doc_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DocumentScanner,
+                                contentDescription = "ሰነድ ስካን አድርግ",
+                                tint = accentColor,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = "ስካነር",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = accentColor
                             )
@@ -1542,10 +1614,16 @@ private fun WorkspaceOutputColumn(
     onPreviousVoiceChunk: () -> Unit,
     onNextVoiceChunk: () -> Unit,
     onStopVoiceReader: () -> Unit,
+    draftVersionsCount: Int,
+    onDraftTextInlineChange: (String) -> Unit,
+    onSaveDraftSnapshot: () -> Unit,
+    onOpenVersionHistory: () -> Unit,
+    onRunCitationAudit: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
     var showDraftVoiceReader by remember { mutableStateOf(false) }
+    var isEditingDraft by remember { mutableStateOf(false) }
     var chatExpanded by remember { mutableStateOf(state.chatMessages.isNotEmpty()) }
     var chatInput by remember { mutableStateOf("") }
 
@@ -1601,6 +1679,64 @@ private fun WorkspaceOutputColumn(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(18.dp)
                     )
+                } else if (isEditingDraft && generationStatus !is GenerationStatus.Generating) {
+                    val wordCount = remember(state.draftText) {
+                        state.draftText.split(Regex("\\s+")).count { it.isNotBlank() }
+                    }
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = state.draftText,
+                            onValueChange = onDraftTextInlineChange,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = NotoSerifEthiopicFamily,
+                                color = MaterialTheme.colorScheme.onBackground
+                            ),
+                            minLines = 10,
+                            maxLines = 28,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = JudicialGold,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("inline_draft_editor_field")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$wordCount ቃላት • በቀጥታ ተቀምጧል",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onSaveDraftSnapshot,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.65f)),
+                                    modifier = Modifier.testTag("inline_save_snapshot_button")
+                                ) {
+                                    Icon(Icons.Default.BookmarkAdd, contentDescription = null, tint = EmeraldTeal, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("እትም አስቀምጥ", color = EmeraldTeal, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Button(
+                                    onClick = { isEditingDraft = false },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = JudicialGold, contentColor = ChamberInputBg),
+                                    modifier = Modifier.testTag("inline_done_editing_button")
+                                ) {
+                                    Text("ጨርስ", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
                 } else {
                     SelectionContainer {
                         Text(
@@ -1616,13 +1752,70 @@ private fun WorkspaceOutputColumn(
             }
 
             if (state.draftText.isNotBlank()) {
-                // Action Buttons Row: Voice Reader, Copy, Save to Archive, Export PDF
+                // Action Buttons Row: Edit, History, Citation Audit, Voice Reader, Copy, Save to Archive, Export PDF/Word
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    OutlinedButton(
+                        onClick = { isEditingDraft = !isEditingDraft },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isEditingDraft) JudicialGold else JudicialGold.copy(alpha = 0.55f)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("toggle_inline_edit_draft_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "ረቂቁን አርም",
+                            tint = JudicialGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isEditingDraft) "ማረም ጨርስ" else "አርም (Edit)",
+                            color = JudicialGold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenVersionHistory,
+                        border = BorderStroke(1.dp, DefendantBlue.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("open_version_history_button")
+                    ) {
+                        Icon(
+                            Icons.Default.History,
+                            contentDescription = "የረቂቅ ታሪክ",
+                            tint = DefendantBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (draftVersionsCount > 0) "ታሪክ ($draftVersionsCount)" else "ታሪክ",
+                            color = DefendantBlue
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onRunCitationAudit,
+                        border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("run_citation_audit_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Verified,
+                            contentDescription = "አንቀጽ ፈትሽ",
+                            tint = EmeraldTeal,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("አንቀጽ ፈትሽ", color = EmeraldTeal)
+                    }
+
                     OutlinedButton(
                         onClick = { showDraftVoiceReader = !showDraftVoiceReader },
                         border = BorderStroke(

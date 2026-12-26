@@ -140,6 +140,7 @@ fun CompanionChatScreen(
     activeCase: WorkspaceUiState,
     archiveCount: Int,
     useCustomApiKey: Boolean = false,
+    evidenceCacheHit: Boolean = false,
     onSendMessage: (String) -> Unit,
     onRetryLastMessage: () -> Unit,
     onSwitchToFirebaseAi: () -> Unit,
@@ -701,6 +702,21 @@ fun CompanionChatScreen(
                                     text = "ሰነዶች: $totalWorkspaceDocs • ረቂቅ: ${if (hasWorkspaceDraft) "አለ" else "ገና ነው"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        if (evidenceCacheHit) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = EmeraldTeal.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, EmeraldTeal.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = "⚡ ከማስታወሻ ተነቧል (Cached)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldTeal,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                 )
                             }
                         }

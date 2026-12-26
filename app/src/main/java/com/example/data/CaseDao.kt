@@ -54,6 +54,9 @@ interface CaseDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCase(entity: CaseEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCases(entities: List<CaseEntity>)
+
     @Query("DELETE FROM cases WHERE id = :id")
     suspend fun deleteCaseById(id: String)
 }

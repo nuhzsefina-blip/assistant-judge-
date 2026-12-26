@@ -101,6 +101,7 @@ fun ArchivesScreen(
     isSmartSearching: Boolean,
     semanticMatches: Map<String, SemanticArchiveMatch>,
     semanticSearchActive: Boolean,
+    ftsMatchedIds: Set<String> = emptySet(),
     isRecordingAudio: Boolean,
     recordingDurationSec: Int,
     recordingTarget: VoiceRecordingTarget?,
@@ -156,7 +157,14 @@ fun ArchivesScreen(
         archivedCases.count { it.isStyleReference || it.grade == DraftGrade.EXCELLENT.name }
     }
 
-    val filteredCases = remember(archivedCases, searchQuery, filterType, semanticSearchActive, semanticMatches) {
+    val filteredCases = remember(
+        archivedCases,
+        searchQuery,
+        filterType,
+        semanticSearchActive,
+        semanticMatches,
+        ftsMatchedIds
+    ) {
         val base = archivedCases.filter { item ->
             val matchesFilter = filterType == null || item.caseType == filterType?.name
             if (semanticSearchActive) {
@@ -164,6 +172,7 @@ fun ArchivesScreen(
             } else {
                 val q = searchQuery.trim()
                 val matchesQuery = q.isBlank() ||
+                    (q.length >= 2 && ftsMatchedIds.contains(item.id)) ||
                     item.fileNumber.contains(q, ignoreCase = true) ||
                     item.judgesText.contains(q, ignoreCase = true) ||
                     item.draftText.contains(q, ignoreCase = true)

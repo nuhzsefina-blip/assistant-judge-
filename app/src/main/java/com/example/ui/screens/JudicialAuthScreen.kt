@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -50,10 +50,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -198,7 +199,24 @@ fun JudicialAuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    val crestRequest = remember(context) {
+        ImageRequest.Builder(context)
+            .data(R.drawable.img_court_crest_1796593385210)
+            .size(960, 960)
+            .crossfade(false)
+            .build()
+    }
+    val logoRequest = remember(context) {
+        ImageRequest.Builder(context)
+            .data(R.drawable.judicial_icon_foreground_1796593383779)
+            .size(256, 256)
+            .crossfade(false)
+            .build()
+    }
+
     LaunchedEffect(Unit) {
+        // Ensure the first frame finishes its SurfaceSyncGroup commit before initiating CredentialManager IPC
+        withFrameNanos { }
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -224,8 +242,8 @@ fun JudicialAuthScreen(
                 .padding(20.dp),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_court_crest_1796593385210),
+            AsyncImage(
+                model = crestRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -247,8 +265,8 @@ fun JudicialAuthScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.judicial_icon_foreground_1796593383779),
+                    AsyncImage(
+                        model = logoRequest,
                         contentDescription = "የኑህ ረዳት ዳኛና ወዳጅ አርማ",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

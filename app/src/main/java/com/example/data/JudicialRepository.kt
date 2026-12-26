@@ -13,7 +13,9 @@ class JudicialRepository(private val caseDao: CaseDao) {
     suspend fun getAllCasesOnce(): List<CaseEntity> = caseDao.getAllCasesOnce()
 
     suspend fun upsertCases(items: List<CaseEntity>) {
-        items.forEach { caseDao.upsertCase(it) }
+        if (items.isNotEmpty()) {
+            caseDao.upsertCases(items)
+        }
     }
 
     suspend fun saveCase(entity: CaseEntity) {

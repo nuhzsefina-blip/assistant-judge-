@@ -23,8 +23,11 @@ import com.example.data.CaseEntity
 import com.example.data.CaseTriageResult
 import com.example.data.CaseType
 import com.example.data.CourtLanguage
+import com.example.data.CourtReminderEntity
 import com.example.data.DraftGrade
+import com.example.data.DraftVersionEntity
 import com.example.data.JudicialDatabase
+import com.example.data.JudicialExtrasRepository
 import com.example.data.JudicialRepository
 import com.example.data.JudicialSettings
 import com.example.data.LiveSessionMode
@@ -38,6 +41,8 @@ import com.example.sync.DriveAuthOutcome
 import com.example.sync.GoogleDriveSyncService
 import com.example.util.AudioFileReader
 import com.example.util.AudioPlaybackController
+import com.example.util.CitationAuditReport
+import com.example.util.CitationChecker
 import com.example.util.ConnectivityObserver
 import com.example.util.DocumentImporter
 import com.example.util.EthiopianCalendarHelper
@@ -122,6 +127,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     private val appContext = application.applicationContext
     private val db = JudicialDatabase.getInstance(appContext)
     private val repository = JudicialRepository(db.caseDao())
+    val extrasRepository = JudicialExtrasRepository(db.extrasDao())
     private val settingsRepository = SettingsRepository(appContext)
     private val aiEngine = JudicialAiEngine()
     private val driveSyncService = GoogleDriveSyncService(appContext)
@@ -256,6 +262,34 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     private val _archiveSearchQuery = MutableStateFlow("")
     val archiveSearchQuery: StateFlow<String> = _archiveSearchQuery.asStateFlow()
 
+    val courtReminders: StateFlow<List<CourtReminderEntity>> = extrasRepository.allReminders
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _ftsSearchMatchedIds = MutableStateFlow<Set<String>>(emptySet())
+    val ftsSearchMatchedIds: StateFlow<Set<String>> = _ftsSearchMatchedIds.asStateFlow()
+
+    private val _currentDraftVersions = MutableStateFlow<List<DraftVersionEntity>>(emptyList())
+    val currentDraftVersions: StateFlow<List<DraftVersionEntity>> = _currentDraftVersions.asStateFlow()
+
+    private val _evidenceCacheHit = MutableStateFlow(false)
+    val evidenceCacheHit: StateFlow<Boolean> = _evidenceCacheHit.asStateFlow()
+
+    private val _showCitationAuditDialog = MutableStateFlow(false)
+    val showCitationAuditDialog: StateFlow<Boolean> = _showCitationAuditDialog.asStateFlow()
+
+    private val _citationAuditReport = MutableStateFlow<CitationAuditReport?>(null)
+    val citationAuditReport: StateFlow<CitationAuditReport?> = _citationAuditReport.asStateFlow()
+
+    private val _showVersionHistoryDialog = MutableStateFlow(false)
+    val showVersionHistoryDialog: StateFlow<Boolean> = _showVersionHistoryDialog.asStateFlow()
+
+    private val _showRemindersDialog = MutableStateFlow(false)
+    val showRemindersDialog: StateFlow<Boolean> = _showRemindersDialog.asStateFlow()
+
+    private var ftsSearchJob: Job? = null
+    private var versionsObserveJob: Job? = null
+    private var observedVersionsCaseId: String = ""
+
     private val _showVoiceCommandModal = MutableStateFlow(false)
     val showVoiceCommandModal: StateFlow<Boolean> = _showVoiceCommandModal.asStateFlow()
 
@@ -317,10 +351,196 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     repository.getCaseById(loadedSettings.activeCaseId)
                 }
                 if (existing != null && !existing.isArchived) {
-                    loadWorkspaceFromEntity(existing)
+                    val decoded = withContext(Dispatchers.Default) {
+                        toWorkspaceUiState(existing)
+                    }
+                    _workspace.value = decoded
                 }
             }
+            observeVersionsForCase(_workspace.value.caseId)
         }
+    }
+
+    private fun observeVersionsForCase(caseId: String) {
+        if (caseId == observedVersionsCaseId && versionsObserveJob?.isActive == true) return
+        observedVersionsCaseId = caseId
+        versionsObserveJob?.cancel()
+        versionsObserveJob = viewModelScope.launch {
+            extrasRepository.observeDraftVersions(caseId).collect { list ->
+                _currentDraftVersions.value = list
+            }
+        }
+    }
+
+    private fun rebuildFtsAsync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            extrasRepository.rebuildFtsIndex()
+        }
+    }
+
+    private fun computeEvidenceHash(state: WorkspaceUiState): String {
+        val raw = buildString {
+            append(state.caseType.name).append('|')
+            append(state.plaintiffImagePaths.joinToString(",") { p ->
+                val f = File(p)
+                "$p:${if (f.exists()) f.length() else 0L}"
+            }).append('|')
+            append(state.defendantImagePaths.joinToString(",") { p ->
+                val f = File(p)
+                "$p:${if (f.exists()) f.length() else 0L}"
+            }).append('|')
+            append(state.witnessImagePaths.joinToString(",") { p ->
+                val f = File(p)
+                "$p:${if (f.exists()) f.length() else 0L}"
+            }).append('|')
+            append(state.plaintiffDocs.joinToString(",") { it.id }).append('|')
+            append(state.defendantDocs.joinToString(",") { it.id }).append('|')
+            append(state.witnessDocs.joinToString(",") { it.id }).append('|')
+            append(state.plaintiffNotes.trim()).append('|')
+            append(state.defendantNotes.trim()).append('|')
+            append(state.witnessNotes.trim())
+        }
+        return raw.hashCode().toString(16) + "_" + raw.length.toString(16)
+    }
+
+    fun updateDraftTextInline(newText: String) {
+        updateWorkspace { it.copy(draftText = newText, isSavedToArchive = false) }
+    }
+
+    fun saveCurrentDraftSnapshot(label: String = "በእጅ የተቀመጠ እትም") {
+        val current = _workspace.value
+        if (current.draftText.isBlank()) {
+            _toastMessage.value = "ለማስቀመጥ መጀመሪያ ረቂቅ ሊኖር ይገባል።"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            extrasRepository.saveDraftSnapshot(current.caseId, current.draftText, label)
+            withContext(Dispatchers.Main) {
+                _toastMessage.value = "የረቂቅ እትም በታሪክ ውስጥ ተቀምጧል።"
+            }
+        }
+    }
+
+    fun restoreDraftVersion(version: DraftVersionEntity) {
+        val current = _workspace.value
+        viewModelScope.launch {
+            if (current.draftText.isNotBlank() && current.draftText != version.draftText) {
+                withContext(Dispatchers.IO) {
+                    extrasRepository.saveDraftSnapshot(
+                        current.caseId,
+                        current.draftText,
+                        "ከመመለሱ በፊት"
+                    )
+                }
+            }
+            updateWorkspace(immediate = true) {
+                it.copy(draftText = version.draftText, isSavedToArchive = false)
+            }
+            _showVersionHistoryDialog.value = false
+            _toastMessage.value = "«${version.label}» ወደ ረቂቁ ተመልሷል።"
+        }
+    }
+
+    fun deleteDraftVersion(versionId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            extrasRepository.deleteDraftVersion(versionId)
+        }
+    }
+
+    fun openVersionHistoryDialog() {
+        observeVersionsForCase(_workspace.value.caseId)
+        _showVersionHistoryDialog.value = true
+    }
+
+    fun dismissVersionHistoryDialog() {
+        _showVersionHistoryDialog.value = false
+    }
+
+    fun addScannedImagePath(target: String, absolutePath: String) {
+        if (absolutePath.isBlank()) return
+        updateWorkspace(immediate = true) { current ->
+            when (target) {
+                "PLAINTIFF" -> current.copy(plaintiffImagePaths = current.plaintiffImagePaths + absolutePath)
+                "DEFENDANT" -> current.copy(defendantImagePaths = current.defendantImagePaths + absolutePath)
+                else -> current.copy(witnessImagePaths = current.witnessImagePaths + absolutePath)
+            }
+        }
+        _evidenceCacheHit.value = false
+        _toastMessage.value = "ስካን የተደረገው ሰነድ ተጨምሯል።"
+    }
+
+    fun runCitationAudit() {
+        val draft = _workspace.value.draftText
+        if (draft.isBlank()) {
+            _toastMessage.value = "ለመፈተሽ መጀመሪያ የውሳኔ/ብይን ረቂቅ ያዘጋጁ።"
+            return
+        }
+        viewModelScope.launch {
+            val archived = archivedCases.value
+            val report = withContext(Dispatchers.Default) {
+                CitationChecker.analyze(draft, archived)
+            }
+            _citationAuditReport.value = report
+            _showCitationAuditDialog.value = true
+        }
+    }
+
+    fun dismissCitationAuditDialog() {
+        _showCitationAuditDialog.value = false
+    }
+
+    fun openRemindersDialog() {
+        _showRemindersDialog.value = true
+    }
+
+    fun dismissRemindersDialog() {
+        _showRemindersDialog.value = false
+    }
+
+    fun addCourtReminder(
+        title: String,
+        fileNum: String,
+        caseType: CaseType,
+        ethDate: String,
+        type: String,
+        notes: String,
+        linkActive: Boolean
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val activeId = if (linkActive) _workspace.value.caseId else ""
+            extrasRepository.saveReminder(
+                CourtReminderEntity(
+                    caseId = activeId,
+                    fileNumber = fileNum,
+                    caseType = caseType.name,
+                    title = title,
+                    ethiopianDate = ethDate,
+                    reminderType = type,
+                    notes = notes
+                )
+            )
+            withContext(Dispatchers.Main) {
+                _toastMessage.value = "የችሎት ቀጠሮ ተመዝግቧል።"
+            }
+        }
+    }
+
+    fun toggleCourtReminderCompleted(id: String, completed: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            extrasRepository.toggleReminderCompleted(id, completed)
+        }
+    }
+
+    fun deleteCourtReminder(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            extrasRepository.deleteReminder(id)
+        }
+    }
+
+    fun jumpToArchiveFileNumber(fileNumber: String) {
+        _showRemindersDialog.value = false
+        updateArchiveSearchQuery(fileNumber)
+        selectTab(NavTab.ARCHIVES)
     }
 
     fun attachCloudSyncHooks(
@@ -365,6 +585,8 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         )
         _workspace.value = fresh
         _generationStatus.value = GenerationStatus.Idle
+        _evidenceCacheHit.value = false
+        observeVersionsForCase(fresh.caseId)
         persistWorkspace(fresh, immediate = true)
     }
 
@@ -654,6 +876,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             )
             val savedArchive = archiveEntity.copy(updatedAt = System.currentTimeMillis())
             repository.saveCase(savedArchive)
+            rebuildFtsAsync()
             onCloudUpsert?.invoke(savedArchive)
             updateWorkspace { it.copy(isSavedToArchive = true) }
             _toastMessage.value = "መዝገቡ በማህደር (Archives) እና በFirestore ተቀምጧል።"
@@ -802,6 +1025,31 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     _generationStatus.value = GenerationStatus.Error("የፍርድ/ብይን ረቂቅ ማመንጨት አልተሳካም። እባክዎ እንደገና ይሞክሩ።")
                     return@launch
                 }
+
+                if (state.draftText.isNotBlank() && state.draftText != directDraft) {
+                    withContext(Dispatchers.IO) {
+                        extrasRepository.saveDraftSnapshot(
+                            caseId = state.caseId,
+                            draftText = state.draftText,
+                            label = "ከአዲስ ረቂቅ በፊት"
+                        )
+                    }
+                }
+                val evHash = computeEvidenceHash(state)
+                withContext(Dispatchers.IO) {
+                    extrasRepository.saveEvidenceCache(
+                        caseId = state.caseId,
+                        evidenceHash = evHash,
+                        summaryText = directDraft.take(2600),
+                        photoCount = state.plaintiffImagePaths.size +
+                            state.defendantImagePaths.size +
+                            state.witnessImagePaths.size,
+                        docCount = state.plaintiffDocs.size +
+                            state.defendantDocs.size +
+                            state.witnessDocs.size
+                    )
+                }
+                _evidenceCacheHit.value = true
 
                 updateWorkspace(immediate = true) {
                     it.copy(
@@ -1129,7 +1377,19 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                             emptyList()
                         }
 
-                        JudicialPrompts.buildCompanionContextBlock(
+                        val evHash = computeEvidenceHash(state)
+                        val cachedEv = withContext(Dispatchers.IO) {
+                            extrasRepository.getEvidenceCache(state.caseId)
+                        }
+                        val validCachedSummary = if (cachedEv != null && cachedEv.evidenceHash == evHash) {
+                            _evidenceCacheHit.value = true
+                            cachedEv.summaryText
+                        } else {
+                            _evidenceCacheHit.value = false
+                            ""
+                        }
+
+                        val baseBlock = JudicialPrompts.buildCompanionContextBlock(
                             fileNumber = state.fileNumber,
                             caseType = state.caseType,
                             ethiopianDate = state.ethiopianDate,
@@ -1148,8 +1408,14 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                             matchedPrecedents = matchedPrecedents,
                             styleReferences = styleRefs
                         )
+                        if (validCachedSummary.isNotBlank()) {
+                            "$baseBlock\n\n[ከማስታወሻ የተነበበ የማስረጃ ማጠቃለያ (Cached)]:\n$validCachedSummary"
+                        } else {
+                            baseBlock
+                        }
                     }
                 } else {
+                    _evidenceCacheHit.value = false
                     ""
                 }
 
@@ -1610,6 +1876,17 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
 
     fun updateArchiveSearchQuery(value: String) {
         _archiveSearchQuery.value = value
+        ftsSearchJob?.cancel()
+        val trimmed = value.trim()
+        if (trimmed.length < 2) {
+            _ftsSearchMatchedIds.value = emptySet()
+            return
+        }
+        ftsSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(140L)
+            val hits = extrasRepository.searchArchivedFts(trimmed, limit = 120)
+            _ftsSearchMatchedIds.value = hits.map { it.id }.toSet()
+        }
     }
 
     fun openVoiceCommandModal() {
@@ -2076,6 +2353,15 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
                     }
                 )
                 if (revised.isNotBlank()) {
+                    if (state.draftText.isNotBlank() && state.draftText != revised) {
+                        withContext(Dispatchers.IO) {
+                            extrasRepository.saveDraftSnapshot(
+                                caseId = state.caseId,
+                                draftText = state.draftText,
+                                label = "ከውይይት ማሻሻያ በፊት"
+                            )
+                        }
+                    }
                     val replyMsg = RefinementMessage(
                         role = "model",
                         content = "የጠየቁት ማሻሻያ በረቂቁ ላይ ተካቷል።"
@@ -2361,6 +2647,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
             )
             val saved = entity.copy(updatedAt = System.currentTimeMillis())
             repository.saveCase(saved)
+            rebuildFtsAsync()
             onCloudUpsert?.invoke(saved)
             _toastMessage.value = "ጽሁፉ በማህደር ውስጥ ተቀምጧል።"
         }
@@ -2386,6 +2673,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
     fun deleteArchiveItem(id: String) {
         viewModelScope.launch {
             repository.deleteCase(id)
+            rebuildFtsAsync()
             onCloudDelete?.invoke(id)
             _toastMessage.value = "ከማህደር ተሰርዟል።"
         }
@@ -2656,6 +2944,7 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         )
         val saved = entity.copy(updatedAt = System.currentTimeMillis())
         repository.saveCase(saved)
+        rebuildFtsAsync()
         onCloudUpsert?.invoke(saved)
     }
 
@@ -2699,27 +2988,25 @@ class JudicialViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun loadWorkspaceFromEntity(entity: CaseEntity) {
-        _workspace.value = WorkspaceUiState(
-            caseId = entity.id,
-            fileNumber = entity.fileNumber,
-            ethiopianDate = entity.ethiopianDate.ifBlank { EthiopianCalendarHelper.todayNumeric() },
-            caseType = CaseType.fromName(entity.caseType),
-            judgesText = entity.judgesText.ifBlank { "ኑህ መሀመድ" },
-            plaintiffNotes = entity.plaintiffLabel,
-            defendantNotes = entity.defendantLabel,
-            witnessNotes = entity.witnessNotes,
-            plaintiffImagePaths = JudicialRepository.decodeStringList(entity.plaintiffImagePathsJson),
-            defendantImagePaths = JudicialRepository.decodeStringList(entity.defendantImagePathsJson),
-            witnessImagePaths = JudicialRepository.decodeStringList(entity.witnessImagePathsJson),
-            judgeDirection = entity.judgeDirection,
-            step1Extraction = entity.step1ExtractionText,
-            draftText = entity.draftText,
-            grade = DraftGrade.fromName(entity.grade),
-            chatMessages = JudicialRepository.decodeChatHistory(entity.chatHistoryJson),
-            isSavedToArchive = entity.isArchived
-        )
-    }
+    private fun toWorkspaceUiState(entity: CaseEntity): WorkspaceUiState = WorkspaceUiState(
+        caseId = entity.id,
+        fileNumber = entity.fileNumber,
+        ethiopianDate = entity.ethiopianDate.ifBlank { EthiopianCalendarHelper.todayNumeric() },
+        caseType = CaseType.fromName(entity.caseType),
+        judgesText = entity.judgesText.ifBlank { "ኑህ መሀመድ" },
+        plaintiffNotes = entity.plaintiffLabel,
+        defendantNotes = entity.defendantLabel,
+        witnessNotes = entity.witnessNotes,
+        plaintiffImagePaths = JudicialRepository.decodeStringList(entity.plaintiffImagePathsJson),
+        defendantImagePaths = JudicialRepository.decodeStringList(entity.defendantImagePathsJson),
+        witnessImagePaths = JudicialRepository.decodeStringList(entity.witnessImagePathsJson),
+        judgeDirection = entity.judgeDirection,
+        step1Extraction = entity.step1ExtractionText,
+        draftText = entity.draftText,
+        grade = DraftGrade.fromName(entity.grade),
+        chatMessages = JudicialRepository.decodeChatHistory(entity.chatHistoryJson),
+        isSavedToArchive = entity.isArchived
+    )
 
     private fun toEntity(state: WorkspaceUiState): CaseEntity = CaseEntity(
         id = state.caseId,
